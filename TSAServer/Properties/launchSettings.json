@@ -1,12 +1,8 @@
 {
   "profiles": {
-    "Tsa.Cli": {
+    "TSAServer": {
       "commandName": "Project",
-      "launchBrowser": true,
-      "environmentVariables": {
-        "ASPNETCORE_ENVIRONMENT": "Development"
-      },
-      "applicationUrl": "https://localhost:53566;http://localhost:53567"
+      "commandLineArgs": "serve --port 8080"
     }
   }
 }

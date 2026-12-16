@@ -32,10 +32,10 @@ public static class TsaCertificateFactory
 {
 
     /// <summary>
-    /// Loads an existing PKCS#12 bundle from <paramref name="pfxPath"/> or
-    /// generates a fresh self-signed RSA key/cert pair and writes it.
+    /// Loads an existing PKCS#12 bundle (including any intermediate CA certificates) from
+    /// <paramref name="pfxPath"/> or generates a fresh self-signed key/cert pair and writes it.
     /// </summary>
-    public static (CertificateInfo Cert, AsymmetricAlgorithm Key)
+    public static (CertificateInfo Cert, AsymmetricAlgorithm Key, IReadOnlyList<CertificateInfo> Chain)
 
         LoadOrCreate(String      pfxPath,
                      String?     password    = null,
@@ -50,19 +50,27 @@ public static class TsaCertificateFactory
         if (File.Exists(pfxPath))
         {
 
-            var existing  = X509CertificateLoader.LoadPkcs12FromFile(
-                                pfxPath,
-                                password,
-                                X509KeyStorageFlags.Exportable
-                            );
+            var collection = X509CertificateLoader.LoadPkcs12CollectionFromFile(
+                                 pfxPath,
+                                 password,
+                                 X509KeyStorageFlags.Exportable
+                             );
 
-            key           = (AsymmetricAlgorithm?) existing.GetRSAPrivateKey()
-                                ?? existing.GetECDsaPrivateKey()
-                                //?? existing.GetEd25519PrivateKey()
-                                //?? existing.GetEd448PrivateKey()
-                                ?? throw new InvalidOperationException("PFX enthält keinen unterstützten Private-Key.");
+            var existing   = collection.FirstOrDefault(c => c.HasPrivateKey)
+                                 ?? throw new InvalidOperationException("PFX enthält kein Zertifikat mit Private-Key.");
 
-            return (CertificateInfo.Parse(existing.RawData), key);
+            key            = (AsymmetricAlgorithm?) existing.GetRSAPrivateKey()
+                                 ?? existing.GetECDsaPrivateKey()
+                                 //?? existing.GetEd25519PrivateKey()
+                                 //?? existing.GetEd448PrivateKey()
+                                 ?? throw new InvalidOperationException("PFX enthält keinen unterstützten Private-Key.");
+
+            var chain      = collection
+                                 .Where(c => !c.RawData.SequenceEqual(existing.RawData))
+                                 .Select(c => CertificateInfo.Parse(c.RawData))
+                                 .ToArray();
+
+            return (CertificateInfo.Parse(existing.RawData), key, chain);
 
         }
 
@@ -140,7 +148,7 @@ public static class TsaCertificateFactory
         File.WriteAllBytes(pfxPath, pfxBytes);
 
         var info2 = CertificateInfo.Parse(cert.RawData);
-        return (info2, key);
+        return (info2, key, []);
 
     }
 

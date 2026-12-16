@@ -41,20 +41,48 @@ namespace org.GraphDefined.Vanaheimr.Urdr.Crypto
         //  IssuerAndSerialNumber.  Certificates field carries the TSA cert.
 
 
-        private readonly CertificateInfo      _signerCert;
-        private readonly AsymmetricAlgorithm  _signerKey;
-        private readonly AlgorithmIdentifier  _digestAlgorithm;
-        private readonly AlgorithmIdentifier  _signatureAlgorithm;
+        private readonly CertificateInfo                _signerCert;
+        private readonly AsymmetricAlgorithm            _signerKey;
+        private readonly AlgorithmIdentifier            _digestAlgorithm;
+        private readonly AlgorithmIdentifier            _signatureAlgorithm;
+        private readonly IReadOnlyList<CertificateInfo> _additionalCertificates;
 
         public CmsSignedDataBuilder(
-            CertificateInfo signerCert,
-            AsymmetricAlgorithm signerKey,
-            AlgorithmIdentifier? digestAlgorithm = null)
+            CertificateInfo               signerCert,
+            AsymmetricAlgorithm           signerKey,
+            AlgorithmIdentifier?          digestAlgorithm  = null,
+            IEnumerable<CertificateInfo>? certificateChain = null)
         {
-            _signerCert = signerCert;
-            _signerKey = signerKey;
-            _digestAlgorithm = digestAlgorithm ?? AlgorithmIdentifier.Sha256;
-            _signatureAlgorithm = GetSignatureAlgorithm(signerKey, _digestAlgorithm);
+            _signerCert             = signerCert;
+            _signerKey              = signerKey;
+            _digestAlgorithm        = digestAlgorithm ?? AlgorithmIdentifier.Sha256;
+            _signatureAlgorithm     = GetSignatureAlgorithm(signerKey, _digestAlgorithm);
+            _additionalCertificates = DeduplicateAdditionalCertificates(signerCert, certificateChain);
+        }
+
+        private static IReadOnlyList<CertificateInfo> DeduplicateAdditionalCertificates(
+            CertificateInfo               signerCert,
+            IEnumerable<CertificateInfo>? certificateChain)
+        {
+            if (certificateChain is null)
+                return [];
+
+            var result = new List<CertificateInfo>();
+            foreach (var cert in certificateChain)
+            {
+                if (cert is null)
+                    continue;
+
+                if (cert.RawDer.AsSpan().SequenceEqual(signerCert.RawDer))
+                    continue;
+
+                if (result.Any(existing => existing.RawDer.AsSpan().SequenceEqual(cert.RawDer)))
+                    continue;
+
+                result.Add(cert);
+            }
+
+            return result;
         }
 
         private static AlgorithmIdentifier GetSignatureAlgorithm(AsymmetricAlgorithm  Key,
@@ -324,11 +352,24 @@ namespace org.GraphDefined.Vanaheimr.Urdr.Crypto
                 }
 
                 // certificates [0] IMPLICIT  CertificateSet
-                // (CertificateChoices CHOICE: certificate  Certificate -- DER bytes)
+                // (SET OF CertificateChoices; DER requires lexicographic sorting)
                 if (includeCert)
                 {
+                    var certDers = new List<byte[]>(1 + _additionalCertificates.Count)
+                    {
+                        _signerCert.RawDer
+                    };
+
+                    foreach (var extra in _additionalCertificates)
+                        certDers.Add(extra.RawDer);
+
+                    certDers.Sort(static (a, b) => CompareDer(a, b));
+
                     using (w.PushImplicitConstructed(0))
-                        w.WriteEncoded(_signerCert.RawDer);
+                    {
+                        foreach (var certDer in certDers)
+                            w.WriteEncoded(certDer);
+                    }
                 }
 
                 // signerInfos SET OF SignerInfo

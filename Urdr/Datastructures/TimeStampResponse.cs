@@ -21,8 +21,10 @@ using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
 using System.Security.Cryptography.X509Certificates;
+using System.Security.Cryptography.Xml;
 
 using org.GraphDefined.Vanaheimr.Urdr.Asn1;
+using org.GraphDefined.Vanaheimr.Urdr.Crypto;
 
 #endregion
 
@@ -129,32 +131,20 @@ namespace org.GraphDefined.Vanaheimr.Urdr
         }
 
         /// <summary>
-        /// Verifiziert die CMS-Signatur des TimeStampTokens **vollständig** (RFC 5652)
-        /// inklusive Signatur, SignedAttributes, MessageDigest und SignerInfo.
-        /// Wirft eine Ausnahme bei jedem Verifikationsfehler.
+        /// Verifiziert die CMS-Signatur des TimeStampTokens **vollständig** (RFC 5652 / RFC 3161 / RFC 5816)
+        /// gegen ein explizit vertrautes (gepinntes) TSA-Zertifikat inklusive Signatur, SignedAttributes,
+        /// MessageDigest, signingCertificateV2, Gültigkeit zum GenTime-Zeitpunkt und kritischer
+        /// Time-Stamping-EKU. Wirft eine Ausnahme bei jedem Verifikationsfehler.
         /// </summary>
         /// <param name="trustedTsaCertificate">Das vertrauenswürdige TSA-Zertifikat (öffentlicher Teil).</param>
         /// <returns>Das verifizierte und geparste <see cref="TSTInfo"/>.</returns>
         public TSTInfo Verify(X509Certificate2 trustedTsaCertificate)
         {
 
-            if (Status.Status != PKI_Status.Granted)
-                throw new InvalidOperationException(
-                    $"TSA hat die Anfrage abgelehnt: {Status.Status} – {Status.StatusText}");
+            ArgumentNullException.ThrowIfNull(trustedTsaCertificate);
 
-            if (TimeStampToken is null)
-                throw new InvalidOperationException("TimeStampResponse enthält kein TimeStampToken.");
+            var (signedCms, signerInfo) = DecodeAndValidateCmsEnvelope();
 
-            var signedCms = new SignedCms();
-            signedCms.Decode(TimeStampToken);
-
-            if (signedCms.SignerInfos.Count != 1)
-                throw new InvalidDataException("Keine SignerInfo im TimeStampToken gefunden.");
-
-            if (signedCms.ContentInfo.ContentType.Value != OIDMap.IdCtTstInfo)
-                throw new InvalidDataException("Falscher ContentType – kein id-ct-TSTInfo.");
-
-            var signerInfo = signedCms.SignerInfos[0];
             var certCollection = new X509Certificate2Collection { trustedTsaCertificate };
             signerInfo.CheckSignature(certCollection, verifySignatureOnly: true);
 
@@ -164,6 +154,8 @@ namespace org.GraphDefined.Vanaheimr.Urdr
                 throw new InvalidDataException("TimeStampToken wurde nicht vom erwarteten TSA-Zertifikat signiert.");
             }
 
+            VerifySigningCertificateAttribute(signerInfo, trustedTsaCertificate);
+
             var tstInfo = TSTInfo.Decode(signedCms.ContentInfo.Content);
             ValidateTsaCertificate(trustedTsaCertificate, tstInfo.GenTime);
 
@@ -172,7 +164,50 @@ namespace org.GraphDefined.Vanaheimr.Urdr
         }
 
         /// <summary>
-        /// Nicht-werfende Variante – ideal für produktiven Code.
+        /// Verifiziert die CMS-Signatur des TimeStampTokens **vollständig** (RFC 5652 / RFC 3161 / RFC 5816)
+        /// inklusive Zertifikatskettenprüfung gegen die angegebenen vertrauenswürdigen Root-CAs
+        /// (mit optionalen zusätzlichen Intermediate-Zertifikaten), signingCertificateV2, Gültigkeit zum
+        /// GenTime-Zeitpunkt und kritischer Time-Stamping-EKU.
+        /// </summary>
+        /// <param name="trustedRootCertificates">Die vertrauenswürdigen Root-CA-Zertifikate (CustomRootTrust).</param>
+        /// <param name="extraCertificates">Optionale zusätzliche Intermediate- oder Signer-Zertifikate (z. B. wenn das Token ohne eingebettete Zertifikate ausgestellt wurde).</param>
+        /// <param name="revocationMode">Modus für die Zertifikatswiderrufsprüfung (Standard: <see cref="X509RevocationMode.NoCheck"/>).</param>
+        /// <returns>Das verifizierte und geparste <see cref="TSTInfo"/>.</returns>
+        public TSTInfo Verify(X509Certificate2Collection   trustedRootCertificates,
+                              X509Certificate2Collection?  extraCertificates   = null,
+                              X509RevocationMode           revocationMode      = X509RevocationMode.NoCheck)
+        {
+
+            ArgumentNullException.ThrowIfNull(trustedRootCertificates);
+
+            if (trustedRootCertificates.Count == 0)
+                throw new ArgumentException("Mindestens ein vertrauenswürdiges Root-CA-Zertifikat ist erforderlich.", nameof(trustedRootCertificates));
+
+            var (signedCms, signerInfo) = DecodeAndValidateCmsEnvelope();
+
+            var extraStore = new X509Certificate2Collection();
+            extraStore.AddRange(signedCms.Certificates);
+            if (extraCertificates is not null)
+                extraStore.AddRange(extraCertificates);
+            extraStore.AddRange(trustedRootCertificates);
+
+            signerInfo.CheckSignature(extraStore, verifySignatureOnly: true);
+
+            var signerCert = FindSignerCertificate(signerInfo, extraStore)
+                ?? throw new InvalidDataException("Kein Signer-Zertifikat im TimeStampToken oder Extra-Store gefunden.");
+
+            VerifySigningCertificateAttribute(signerInfo, signerCert);
+
+            var tstInfo = TSTInfo.Decode(signedCms.ContentInfo.Content);
+            ValidateTsaCertificate(signerCert, tstInfo.GenTime);
+            ValidateCertificateChain(signerCert, tstInfo.GenTime, trustedRootCertificates, extraStore, revocationMode);
+
+            return tstInfo;
+
+        }
+
+        /// <summary>
+        /// Nicht-werfende Variante gegen ein gepinntes TSA-Zertifikat – ideal für produktiven Code.
         /// </summary>
         public bool TryVerify(X509Certificate2                  trustedTsaCertificate,
                               [NotNullWhen(true)] out TSTInfo?  tstInfo,
@@ -193,6 +228,253 @@ namespace org.GraphDefined.Vanaheimr.Urdr
                 return false;
             }
 
+        }
+
+        /// <summary>
+        /// Nicht-werfende Variante mit Zertifikatskettenprüfung gegen vertrauenswürdige Root-CAs.
+        /// </summary>
+        public bool TryVerify(X509Certificate2Collection        trustedRootCertificates,
+                              [NotNullWhen(true)] out TSTInfo?  tstInfo,
+                              out String?                       errorMessage,
+                              X509Certificate2Collection?       extraCertificates   = null,
+                              X509RevocationMode                revocationMode      = X509RevocationMode.NoCheck)
+        {
+
+            tstInfo = null;
+            errorMessage = null;
+
+            try
+            {
+                tstInfo = Verify(trustedRootCertificates, extraCertificates, revocationMode);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                errorMessage = ex.Message;
+                return false;
+            }
+
+        }
+
+        private (SignedCms SignedCms, SignerInfo SignerInfo) DecodeAndValidateCmsEnvelope()
+        {
+            if (Status.Status is not (PKI_Status.Granted or PKI_Status.GrantedWithMods))
+                throw new InvalidOperationException(
+                    $"TSA hat die Anfrage abgelehnt: {Status.Status} – {Status.StatusText}");
+
+            if (TimeStampToken is null)
+                throw new InvalidOperationException("TimeStampResponse enthält kein TimeStampToken.");
+
+            var signedCms = new SignedCms();
+            signedCms.Decode(TimeStampToken);
+
+            if (signedCms.SignerInfos.Count != 1)
+                throw new InvalidDataException("Keine eindeutige SignerInfo im TimeStampToken gefunden.");
+
+            if (signedCms.ContentInfo.ContentType.Value != OIDMap.IdCtTstInfo)
+                throw new InvalidDataException("Falscher ContentType – kein id-ct-TSTInfo.");
+
+            return (signedCms, signedCms.SignerInfos[0]);
+        }
+
+        private static void ValidateCertificateChain(
+            X509Certificate2            signerCertificate,
+            DateTime                    genTime,
+            X509Certificate2Collection  trustedRootCertificates,
+            X509Certificate2Collection  extraStore,
+            X509RevocationMode          revocationMode)
+        {
+            using var chain = new X509Chain();
+            chain.ChainPolicy.TrustMode               = X509ChainTrustMode.CustomRootTrust;
+            chain.ChainPolicy.CustomTrustStore.AddRange(trustedRootCertificates);
+            chain.ChainPolicy.ExtraStore.AddRange(extraStore);
+            chain.ChainPolicy.VerificationTime        = DateTime.SpecifyKind(genTime, DateTimeKind.Utc);
+            chain.ChainPolicy.VerificationTimeIgnored = false;
+            chain.ChainPolicy.RevocationMode          = revocationMode;
+            chain.ChainPolicy.ApplicationPolicy.Add(new Oid(OIDMap.EkuTimeStamping));
+
+            if (!chain.Build(signerCertificate))
+            {
+                var reasons = String.Join(
+                    ", ",
+                    chain.ChainStatus.Select(s => $"{s.Status}: {s.StatusInformation?.Trim()}"));
+
+                throw new InvalidDataException($"TSA-Zertifikatskette konnte nicht validiert werden: {reasons}");
+            }
+
+            if (chain.ChainElements.Count == 0)
+                throw new InvalidDataException("TSA-Zertifikatskette ist leer.");
+
+            var rootElement = chain.ChainElements[^1].Certificate;
+            var anchored = trustedRootCertificates
+                .Cast<X509Certificate2>()
+                .Any(root => CertificateEquals(root, rootElement));
+
+            if (!anchored)
+                throw new InvalidDataException("TSA-Zertifikatskette endet nicht in einem vertrauenswürdigen Root-CA-Zertifikat.");
+        }
+
+        private static void VerifySigningCertificateAttribute(
+            SignerInfo        signerInfo,
+            X509Certificate2  signerCertificate)
+        {
+            CryptographicAttributeObject? attrV2 = null;
+            CryptographicAttributeObject? attrV1 = null;
+
+            foreach (var attr in signerInfo.SignedAttributes)
+            {
+                if (attr.Oid.Value == OIDMap.IdAaSigningCertificateV2)
+                    attrV2 = attr;
+                else if (attr.Oid.Value == OIDMap.IdAaSigningCertificate)
+                    attrV1 = attr;
+            }
+
+            if (attrV2 is not null)
+            {
+                VerifySigningCertificateV2(attrV2, signerCertificate);
+                return;
+            }
+
+            if (attrV1 is not null)
+            {
+                VerifySigningCertificateV1(attrV1, signerCertificate);
+                return;
+            }
+
+            throw new InvalidDataException("TimeStampToken enthält kein signingCertificateV2-Attribut (RFC 5816).");
+        }
+
+        private static void VerifySigningCertificateV2(
+            CryptographicAttributeObject  attribute,
+            X509Certificate2              signerCertificate)
+        {
+            if (attribute.Values.Count != 1)
+                throw new InvalidDataException("signingCertificateV2 muss genau einen Wert enthalten.");
+
+            var r = new Asn1Reader(attribute.Values[0].RawData);
+            var signingCertV2 = r.ReadSequence();
+            var certs = signingCertV2.ReadSequence();
+            if (!certs.HasMore)
+                throw new InvalidDataException("signingCertificateV2 enthält keine ESSCertIDv2-Einträge.");
+
+            // RFC 5816 §4: The first certificate identified in certs MUST be the signer's certificate.
+            var ess = certs.ReadSequence();
+
+            string hashAlgOid = OIDMap.Sha256;
+            if (ess.PeekTag() == Asn1Writer.TagSequence)
+            {
+                var alg = AlgorithmIdentifier.Decode(ref ess);
+                hashAlgOid = alg.Algorithm;
+            }
+
+            var certHash = ess.ReadExpected(Asn1Writer.TagOctetString).Content;
+
+            byte[] expectedHash = hashAlgOid switch
+            {
+                OIDMap.Sha256 => SHA256.HashData(signerCertificate.RawData),
+                OIDMap.Sha384 => SHA384.HashData(signerCertificate.RawData),
+                OIDMap.Sha512 => SHA512.HashData(signerCertificate.RawData),
+                _ => throw new InvalidDataException($"Nicht unterstützter Hash-Algorithmus '{hashAlgOid}' in signingCertificateV2.")
+            };
+
+            if (certHash.Length != expectedHash.Length ||
+                !CryptographicOperations.FixedTimeEquals(certHash, expectedHash))
+            {
+                throw new InvalidDataException("signingCertificateV2 certHash stimmt nicht mit dem Signer-Zertifikat überein.");
+            }
+
+            if (ess.HasMore)
+                VerifyIssuerSerial(ref ess, signerCertificate);
+        }
+
+        private static void VerifySigningCertificateV1(
+            CryptographicAttributeObject  attribute,
+            X509Certificate2              signerCertificate)
+        {
+            if (attribute.Values.Count != 1)
+                throw new InvalidDataException("signingCertificate muss genau einen Wert enthalten.");
+
+            var r = new Asn1Reader(attribute.Values[0].RawData);
+            var signingCert = r.ReadSequence();
+            var certs = signingCert.ReadSequence();
+            if (!certs.HasMore)
+                throw new InvalidDataException("signingCertificate enthält keine ESSCertID-Einträge.");
+
+            var ess = certs.ReadSequence();
+            var certHash = ess.ReadExpected(Asn1Writer.TagOctetString).Content;
+            var expectedHash = SHA1.HashData(signerCertificate.RawData);
+
+            if (certHash.Length != expectedHash.Length ||
+                !CryptographicOperations.FixedTimeEquals(certHash, expectedHash))
+            {
+                throw new InvalidDataException("signingCertificate certHash stimmt nicht mit dem Signer-Zertifikat überein.");
+            }
+
+            if (ess.HasMore)
+                VerifyIssuerSerial(ref ess, signerCertificate);
+        }
+
+        private static void VerifyIssuerSerial(ref Asn1Reader ess, X509Certificate2 signerCertificate)
+        {
+            var issuerSerial = ess.ReadSequence();
+            _ = issuerSerial.ReadSequence(); // GeneralNames
+            var serialTlv = issuerSerial.ReadExpected(Asn1Writer.TagInteger);
+
+            var certInfo = CertificateInfo.Parse(signerCertificate.RawData);
+            if (!serialTlv.Content.SequenceEqual(certInfo.SerialBytes))
+                throw new InvalidDataException("IssuerSerial in signingCertificateV2 stimmt nicht mit der Seriennummer des Signer-Zertifikats überein.");
+        }
+
+        internal static X509Certificate2? FindSignerCertificate(
+            SignerInfo                  signerInfo,
+            X509Certificate2Collection  candidates)
+        {
+            if (signerInfo.Certificate is X509Certificate2 embedded)
+                return embedded;
+
+            if (signerInfo.SignerIdentifier.Type == SubjectIdentifierType.IssuerAndSerialNumber &&
+                signerInfo.SignerIdentifier.Value is X509IssuerSerial issuerSerial)
+            {
+                byte[]? expectedIssuerRaw = null;
+                try
+                {
+                    expectedIssuerRaw = new X500DistinguishedName(issuerSerial.IssuerName).RawData;
+                }
+                catch
+                {
+                    // Fall back to string comparison below.
+                }
+
+                foreach (var candidate in candidates)
+                {
+                    if (!String.Equals(candidate.SerialNumber, issuerSerial.SerialNumber, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (expectedIssuerRaw is not null && candidate.IssuerName.RawData.SequenceEqual(expectedIssuerRaw))
+                        return candidate;
+
+                    if (String.Equals(candidate.Issuer, issuerSerial.IssuerName, StringComparison.OrdinalIgnoreCase))
+                        return candidate;
+                }
+            }
+            else if (signerInfo.SignerIdentifier.Type == SubjectIdentifierType.SubjectKeyIdentifier &&
+                     signerInfo.SignerIdentifier.Value is String ski)
+            {
+                foreach (var candidate in candidates)
+                {
+                    var ext = candidate.Extensions
+                        .OfType<X509SubjectKeyIdentifierExtension>()
+                        .FirstOrDefault();
+
+                    if (ext is not null &&
+                        String.Equals(ext.SubjectKeyIdentifier, ski, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return candidate;
+                    }
+                }
+            }
+
+            return null;
         }
 
         private static bool CertificateEquals(X509Certificate2 left, X509Certificate2 right)

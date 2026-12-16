@@ -349,6 +349,158 @@ public sealed class TimeStampAuthorityTests
         });
     }
 
+    [Test]
+    public void Process_UsesInjectedTimeProvider()
+    {
+        using var cert = TestCertificate.CreateEcdsa();
+        var fixedTime = new DateTimeOffset(DateTime.UtcNow.Year, DateTime.UtcNow.Month, DateTime.UtcNow.Day,
+                                           DateTime.UtcNow.Hour, DateTime.UtcNow.Minute, DateTime.UtcNow.Second,
+                                           TimeSpan.Zero);
+        var clock = new FakeTimeProvider(fixedTime);
+
+        var tsa = new TimeStampAuthority(
+            cert.Info,
+            cert.PrivateKey,
+            timeProvider: clock);
+
+        var request  = TimeStampRequest.ForData([10, 20, 30], certReq: true);
+        var response = TimeStampResponse.Decode(tsa.Process(request.Encode()));
+        var tstInfo  = response.Verify(cert.Certificate);
+
+        Assert.That(tstInfo.GenTime, Is.EqualTo(fixedTime.UtcDateTime));
+    }
+
+    [Test]
+    public void Process_WithOrderingAndFrozenTimeProvider_ProducesStrictlyIncreasingGenTime()
+    {
+        using var cert = TestCertificate.CreateEcdsa();
+        var fixedTime  = new DateTimeOffset(DateTime.UtcNow, TimeSpan.Zero);
+        var clock      = new FakeTimeProvider(fixedTime);
+
+        var tsa = new TimeStampAuthority(
+            cert.Info,
+            cert.PrivateKey,
+            ordering:     true,
+            timeProvider: clock);
+
+        var first  = Timestamp(tsa, cert, [1]);
+        var second = Timestamp(tsa, cert, [2]);
+        var third  = Timestamp(tsa, cert, [3]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.GenTime,  Is.EqualTo(fixedTime.UtcDateTime));
+            Assert.That(second.GenTime, Is.EqualTo(first.GenTime.AddTicks(1)));
+            Assert.That(third.GenTime,  Is.EqualTo(second.GenTime.AddTicks(1)));
+        });
+    }
+
+    [Test]
+    public void Process_WhenTimeNotAvailable_RejectsWithTimeNotAvailable()
+    {
+        using var cert = TestCertificate.CreateEcdsa();
+        var synced     = false;
+
+        var tsa = new TimeStampAuthority(
+            cert.Info,
+            cert.PrivateKey,
+            isTimeAvailable: () => synced);
+
+        var request = TimeStampRequest.ForData([1, 2, 3], certReq: true);
+        var rejected = TimeStampResponse.Decode(tsa.Process(request.Encode()));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(rejected.Status.Status,      Is.EqualTo(PKI_Status.Rejection));
+            Assert.That(rejected.Status.FailureInfo, Is.EqualTo(PKI_FailureInfo.TimeNotAvailable));
+            Assert.That(rejected.TimeStampToken,     Is.Null);
+        });
+
+        synced = true;
+        var granted = TimeStampResponse.Decode(tsa.Process(request.Encode()));
+        var tstInfo = granted.Verify(cert.Certificate);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(granted.Status.Status, Is.EqualTo(PKI_Status.Granted));
+            Assert.That(tstInfo.MessageImprint.HashedMessage, Is.EqualTo(request.MessageImprint.HashedMessage));
+        });
+    }
+
+    [Test]
+    public void Process_UsesDynamicAccuracyProvider()
+    {
+        using var cert = TestCertificate.CreateEcdsa();
+        var currentAccuracy = new Accuracy(Milliseconds: 250);
+
+        var tsa = new TimeStampAuthority(
+            cert.Info,
+            cert.PrivateKey,
+            accuracyProvider: () => currentAccuracy);
+
+        var first = Timestamp(tsa, cert, [1, 2]);
+        currentAccuracy = new Accuracy(Seconds: 3, Milliseconds: 100);
+        var second = Timestamp(tsa, cert, [3, 4]);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(first.Accuracy?.Milliseconds,  Is.EqualTo(250));
+            Assert.That(second.Accuracy?.Seconds,      Is.EqualTo(3));
+            Assert.That(second.Accuracy?.Milliseconds, Is.EqualTo(100));
+        });
+    }
+
+    [Test]
+    public void Process_AcceptsSha256Sha384AndSha512Simultaneously()
+    {
+        using var cert = TestCertificate.CreateEcdsa();
+        var tsa        = new TimeStampAuthority(cert.Info, cert.PrivateKey, digestAlgorithm: AlgorithmIdentifier.Sha256);
+        var payload    = "multi-hash-payload"u8.ToArray();
+
+        foreach (var (alg, expectedHash) in new[]
+        {
+            (AlgorithmIdentifier.Sha256, SHA256.HashData(payload)),
+            (AlgorithmIdentifier.Sha384, SHA384.HashData(payload)),
+            (AlgorithmIdentifier.Sha512, SHA512.HashData(payload)),
+        })
+        {
+            var req  = TimeStampRequest.ForData(payload, alg, certReq: true);
+            var resp = TimeStampResponse.Decode(tsa.Process(req.Encode()));
+            var tst  = resp.Verify(cert.Certificate);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(resp.Status.Status, Is.EqualTo(PKI_Status.Granted));
+                Assert.That(tst.MessageImprint.HashAlgorithm.Algorithm, Is.EqualTo(alg.Algorithm));
+                Assert.That(tst.MessageImprint.HashedMessage, Is.EqualTo(expectedHash));
+            });
+        }
+    }
+
+    [Test]
+    public void Process_WithRestrictedHashAlgorithms_RejectsDisallowedAlgorithm()
+    {
+        using var cert = TestCertificate.CreateEcdsa();
+        var tsa        = new TimeStampAuthority(
+                             cert.Info,
+                             cert.PrivateKey,
+                             acceptedHashAlgorithmOids: [OIDMap.Sha256]);
+
+        var sha256Req  = TimeStampRequest.ForData([1, 2, 3], AlgorithmIdentifier.Sha256, certReq: true);
+        var sha384Req  = TimeStampRequest.ForData([1, 2, 3], AlgorithmIdentifier.Sha384, certReq: true);
+
+        var sha256Resp = TimeStampResponse.Decode(tsa.Process(sha256Req.Encode()));
+        var sha384Resp = TimeStampResponse.Decode(tsa.Process(sha384Req.Encode()));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(sha256Resp.Status.Status,      Is.EqualTo(PKI_Status.Granted));
+            Assert.That(sha384Resp.Status.Status,      Is.EqualTo(PKI_Status.Rejection));
+            Assert.That(sha384Resp.Status.FailureInfo, Is.EqualTo(PKI_FailureInfo.BadAlg));
+            Assert.That(sha384Resp.TimeStampToken,     Is.Null);
+        });
+    }
+
     private static void AssertTimestampEndToEnd(TestCertificate cert, byte[] payload)
     {
         var tsa = new TimeStampAuthority(cert.Info, cert.PrivateKey);

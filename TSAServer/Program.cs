@@ -1,25 +1,23 @@
 // ---------------------------------------------------------------------------
-//  Tsa.Cli - Program.cs
+//  TSAServer - Program.cs
 //
 //  Usage:
-//    Tsa.Cli serve  [--port 8080] [--pfx tsa.pfx] [--password ...]
-//                   [--accuracy-seconds 1] [--accuracy-millis 500] [--accuracy-micros 250]
-//                   [--no-accuracy] [--ordering]
-//                   [--policy oid] [--accept-policy oid[,oid...]]
-//    Tsa.Cli stamp  --url http://host:port/  [--in file] [--out token.tsr]
-//    Tsa.Cli selftest
-//
-//  selftest spins the server in-process, makes a request, verifies the
-//  token round-trip, and shuts down.
+//    TSAServer serve [--listen 0.0.0.0] [--port 8080] [--path /]
+//                    [--pfx tsa.pfx] [--password ...]
+//                    [--accuracy-seconds 1] [--accuracy-millis 500] [--accuracy-micros 250]
+//                    [--no-accuracy] [--ordering]
+//                    [--policy oid] [--accept-policy oid[,oid...]]
+//                    [--accept-hash sha256,sha384,sha512]
 // ---------------------------------------------------------------------------
 
 #region Usings
 
-using TSA.Server;
-
 using System.Globalization;
 
+using TSA.Server;
+
 using org.GraphDefined.Vanaheimr.Hermod;
+using org.GraphDefined.Vanaheimr.Hermod.HTTP;
 using org.GraphDefined.Vanaheimr.Urdr.Asn1;
 
 #endregion
@@ -30,17 +28,26 @@ namespace org.GraphDefined.Vanaheimr.Urdr.Server
     public static class Program
     {
 
-
         private static async Task<int> Serve(Dictionary<string, string> o)
         {
-            var port = o.TryGetValue("port", out var p) ? IPPort.Parse(p) : IPPort.Parse(8080);
-            string pfx = o.GetValueOrDefault("pfx", "tsa.pfx");
-            string? pwd = o.GetValueOrDefault("password");
-            var includeAccuracy = !o.ContainsKey("no-accuracy");
-            var accuracy = includeAccuracy ? ParseAccuracy(o) : null;
-            var ordering = o.ContainsKey("ordering");
-            var defaultPolicyOid = o.GetValueOrDefault("policy");
-            var acceptedPolicyOids = ParsePolicyList(o, defaultPolicyOid);
+            var listenAddress             = o.TryGetValue("listen", out var addr) ? IPAddress.Parse(addr) : IPv4Address.Any;
+            var port                      = o.TryGetValue("port",   out var p)    ? IPPort.Parse(p)       : IPPort.Parse(8080);
+            var path                      = o.TryGetValue("path",   out var pa)   ? HTTPPath.Parse(pa)    : HTTPPath.Root;
+            string pfx                    = o.GetValueOrDefault("pfx", "tsa.pfx");
+            string? pwd                   = o.GetValueOrDefault("password");
+            var includeAccuracy           = !o.ContainsKey("no-accuracy");
+            var accuracy                  = includeAccuracy ? ParseAccuracy(o) : null;
+            var ordering                  = o.ContainsKey("ordering");
+            var defaultPolicyOid          = o.GetValueOrDefault("policy");
+            var acceptedPolicyOids        = ParsePolicyList(o, defaultPolicyOid);
+            var acceptedHashAlgorithmOids = ParseAcceptedHashes(o);
+
+            using var cts = new CancellationTokenSource();
+            Console.CancelKeyPress += (_, e) => {
+                e.Cancel = true;
+                cts.Cancel();
+            };
+
             await TSAServer.RunAsync(
                 port,
                 pfx,
@@ -49,7 +56,12 @@ namespace org.GraphDefined.Vanaheimr.Urdr.Server
                 acceptedPolicyOids,
                 accuracy,
                 includeAccuracy,
-                ordering);
+                ordering,
+                listenAddress,
+                path,
+                acceptedHashAlgorithmOids,
+                cancellationToken: cts.Token);
+
             return 0;
         }
 
@@ -68,11 +80,28 @@ namespace org.GraphDefined.Vanaheimr.Urdr.Server
             return policies.Count > 0 ? policies : null;
         }
 
+        private static IReadOnlyList<string>? ParseAcceptedHashes(Dictionary<string, string> o)
+        {
+            if (!o.TryGetValue("accept-hash", out var raw) || string.IsNullOrWhiteSpace(raw))
+                return null;
+
+            return raw
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(name => name.ToLowerInvariant() switch
+                {
+                    "sha256" or "sha-256" or OIDMap.Sha256 => OIDMap.Sha256,
+                    "sha384" or "sha-384" or OIDMap.Sha384 => OIDMap.Sha384,
+                    "sha512" or "sha-512" or OIDMap.Sha512 => OIDMap.Sha512,
+                    _ => throw new ArgumentException($"Unsupported hash algorithm '{name}'. Use sha256, sha384, or sha512.")
+                })
+                .ToArray();
+        }
+
         private static Accuracy? ParseAccuracy(Dictionary<string, string> o)
         {
             int? seconds = TryParseInt(o, "accuracy-seconds");
-            int? millis = TryParseInt(o, "accuracy-millis");
-            int? micros = TryParseInt(o, "accuracy-micros");
+            int? millis  = TryParseInt(o, "accuracy-millis");
+            int? micros  = TryParseInt(o, "accuracy-micros");
 
             if (seconds is null && millis is null && micros is null)
                 return null;
@@ -85,40 +114,6 @@ namespace org.GraphDefined.Vanaheimr.Urdr.Server
                 ? int.Parse(value, CultureInfo.InvariantCulture)
                 : null;
 
-        //private static async Task<int> Stamp(Dictionary<string, string> o)
-        //{
-        //    string url = o.GetValueOrDefault("url", "http://localhost:8080/");
-        //    string? input = o.GetValueOrDefault("in");
-        //    string? outFile = o.GetValueOrDefault("out");
-        //    return await TsaClient.RunAsync(url, input, outFile);
-        //}
-
-        //private static async Task<int> Selftest(Dictionary<string, string> o)
-        //{
-        //    int port = o.TryGetValue("port", out var p) ? int.Parse(p, CultureInfo.InvariantCulture) : 18080;
-        //    string pfx = Path.Combine(Path.GetTempPath(), $"tsa-selftest-{Guid.NewGuid():N}.pfx");
-
-        //    var serverTask = TsaServer.RunAsync(port, pfx, null);
-        //    await Task.Delay(700); // give Kestrel a moment
-
-        //    // small synthetic payload
-        //    var tmpFile = Path.Combine(Path.GetTempPath(), $"selftest-{Guid.NewGuid():N}.bin");
-        //    await File.WriteAllTextAsync(tmpFile, "Vanaheimr Norn meets RFC 3161.");
-
-        //    var tokenFile = tmpFile + ".tsr";
-        //    int rc = await TsaClient.RunAsync($"http://localhost:{port}/", tmpFile, tokenFile);
-
-        //    Console.WriteLine($"[selftest] result code: {rc}");
-        //    Console.WriteLine($"[selftest] token file:  {tokenFile}");
-        //    Console.WriteLine($"[selftest] cert file:   {pfx}");
-        //    Console.WriteLine("[selftest] hint: openssl ts -reply -in {0} -text", tokenFile);
-        //    return rc;
-
-        //    // Note: server task keeps running; ctrl-c to exit.  We deliberately
-        //    // do not await serverTask so the selftest exits its synchronous
-        //    // checks first.
-        //}
-
         private static Dictionary<string, string> ParseOptions(IEnumerable<string> args)
         {
             var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -128,7 +123,7 @@ namespace org.GraphDefined.Vanaheimr.Urdr.Server
                 var a = list[i];
                 if (!a.StartsWith("--", StringComparison.Ordinal)) continue;
                 string key = a[2..];
-                string? val = (i + 1 < list.Count && !list[i + 1].StartsWith("--", StringComparison.Ordinal))
+                string val = (i + 1 < list.Count && !list[i + 1].StartsWith("--", StringComparison.Ordinal))
                     ? list[++i] : "true";
                 d[key] = val;
             }
@@ -139,27 +134,24 @@ namespace org.GraphDefined.Vanaheimr.Urdr.Server
         {
 
             Console.WriteLine("""
-                Tsa.Cli — minimal hand-rolled RFC 3161 TimeStamping Authority
+                TSAServer — hand-rolled RFC 3161 TimeStamping Authority (Hermod HTTPServer)
 
                 Commands:
-                  serve     [--port 8080] [--pfx tsa.pfx] [--password ...]
+                  serve     [--listen 0.0.0.0] [--port 8080] [--path /]
+                            [--pfx tsa.pfx] [--password ...]
                             [--accuracy-seconds 1] [--accuracy-millis 500] [--accuracy-micros 250]
                             [--no-accuracy] [--ordering]
                             [--policy oid] [--accept-policy oid[,oid...]]
-                  stamp     [--url http://host:port/] [--in file] [--out token.tsr]
-                  selftest  [--port 18080]
+                            [--accept-hash sha256,sha384,sha512]
 
                 Examples:
-                  dotnet run --project src/Tsa.Cli -- serve
-                  dotnet run --project src/Tsa.Cli -- stamp --in README.md --out readme.tsr
-                  dotnet run --project src/Tsa.Cli -- selftest
+                  dotnet run --project TSAServer -- serve
+                  dotnet run --project TSAServer -- serve --port 8080 --path /tsa --ordering
                 """);
 
             return 0;
 
         }
-
-
 
         public static async Task<Int32> Main(String[] args)
         {
@@ -174,11 +166,9 @@ namespace org.GraphDefined.Vanaheimr.Urdr.Server
             var opts = ParseOptions(args.Skip(1));
 
             return cmd switch {
-                "serve"    => await Serve(opts),
-                //"stamp"    => await Stamp(opts),
-                //"selftest" => await Selftest(opts),
+                "serve"                    => await Serve(opts),
                 "--help" or "-h" or "help" => PrintUsage(),
-                _ => PrintUsage()
+                _                          => PrintUsage()
             };
 
         }

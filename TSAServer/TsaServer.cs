@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
 //  TsaServer
-//  Minimal Kestrel-hosted HTTP TSA endpoint.
+//  Hermod HTTPServer-hosted RFC 3161 TSA endpoint.
 //
 //  POST /  Content-Type: application/timestamp-query
 //          Body: DER-encoded TimeStampReq
@@ -10,6 +10,7 @@
 // ---------------------------------------------------------------------------
 
 using org.GraphDefined.Vanaheimr.Hermod;
+using org.GraphDefined.Vanaheimr.Hermod.HTTP;
 using org.GraphDefined.Vanaheimr.Urdr;
 using org.GraphDefined.Vanaheimr.Urdr.Asn1;
 
@@ -18,106 +19,63 @@ namespace TSA.Server;
 public static class TSAServer
 {
 
-    public const String MediaTypeQuery = "application/timestamp-query";
-    public const String MediaTypeReply = "application/timestamp-reply";
-    private const int MaxTimestampRequestBytes = 16 * 1024;
+    public const String MediaTypeQuery = TSAHTTPServer.MediaTypeQuery;
+    public const String MediaTypeReply = TSAHTTPServer.MediaTypeReply;
 
     public static async Task RunAsync(
-        IPPort port,
-        string pfxPath,
-        string? pfxPassword,
-        string? defaultPolicyOid = null,
-        IEnumerable<string>? acceptedPolicyOids = null,
-        Accuracy? accuracy = null,
-        bool includeAccuracy = true,
-        bool ordering = false)
+        IPPort                port,
+        string                pfxPath,
+        string?               pfxPassword,
+        string?               defaultPolicyOid          = null,
+        IEnumerable<string>?  acceptedPolicyOids        = null,
+        Accuracy?             accuracy                  = null,
+        bool                  includeAccuracy           = true,
+        bool                  ordering                  = false,
+        IPAddress?            listenAddress             = null,
+        HTTPPath?             path                      = null,
+        IEnumerable<string>?  acceptedHashAlgorithmOids = null,
+        TimeProvider?         timeProvider              = null,
+        CancellationToken     cancellationToken         = default)
     {
-        var (cert, key) = TsaCertificateFactory.LoadOrCreate(pfxPath, pfxPassword);
+
+        var (cert, key, chain) = TsaCertificateFactory.LoadOrCreate(pfxPath, pfxPassword);
         var tsa = new TimeStampAuthority(
             cert,
             key,
-            policyOid: defaultPolicyOid,
-            acceptedPolicyOids: acceptedPolicyOids,
-            accuracy: accuracy,
-            includeAccuracy: includeAccuracy,
-            ordering: ordering);
+            policyOid:                 defaultPolicyOid,
+            acceptedPolicyOids:        acceptedPolicyOids,
+            accuracy:                  accuracy,
+            includeAccuracy:           includeAccuracy,
+            ordering:                  ordering,
+            timeProvider:              timeProvider,
+            acceptedHashAlgorithmOids: acceptedHashAlgorithmOids,
+            certificateChain:          chain);
 
-        var builder = WebApplication.CreateBuilder();
-        builder.WebHost.ConfigureKestrel(o => o.ListenAnyIP(port.ToInt32()));
-        builder.Services.AddSingleton(tsa);
+        var bindAddress  = listenAddress ?? IPv4Address.Any;
+        var endpointPath = path          ?? HTTPPath.Root;
 
-        var app = builder.Build();
+        await using var server = new TSAHTTPServer(
+            tsa,
+            IPAddress:  bindAddress,
+            TCPPort:    port,
+            Path:       endpointPath,
+            OnError:    ex => Console.Error.WriteLine($"[TSA] failure: {ex}"));
 
-        app.MapPost("/", async (HttpRequest req, HttpResponse res, TimeStampAuthority tsa) =>
+        await server.Start().ConfigureAwait(false);
+
+        Console.WriteLine($"[TSA] listening on http://{bindAddress}:{server.TCPPort}{endpointPath}  (cert={pfxPath}, chain={chain.Count})");
+
+        try
         {
-
-            var mediaType = req.GetTypedHeaders().ContentType?.MediaType.Value;
-            if (!string.Equals(mediaType, MediaTypeQuery, StringComparison.OrdinalIgnoreCase))
-            {
-                res.StatusCode = StatusCodes.Status415UnsupportedMediaType;
-                return;
-            }
-
-            if (req.ContentLength is > MaxTimestampRequestBytes)
-            {
-                res.StatusCode = StatusCodes.Status413PayloadTooLarge;
-                return;
-            }
-
-            var requestDer = await ReadRequestBodyAsync(
-                req.Body,
-                MaxTimestampRequestBytes,
-                req.HttpContext.RequestAborted);
-
-            if (requestDer is null)
-            {
-                res.StatusCode = StatusCodes.Status413PayloadTooLarge;
-                return;
-            }
-
-            byte[] replyDer;
-            try
-            {
-                replyDer = tsa.Process(requestDer);
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine($"[TSA] failure: {ex}");
-                res.StatusCode = StatusCodes.Status500InternalServerError;
-                return;
-            }
-
-            res.ContentType = MediaTypeReply;
-            res.ContentLength = replyDer.Length;
-            await res.Body.WriteAsync(replyDer);
-        });
-
-        app.MapGet("/", () => Results.Text(
-            "RFC 3161 TimeStampingAuthority\n" +
-            "POST DER-encoded TimeStampReq with Content-Type 'application/timestamp-query'.\n",
-            "text/plain"));
-
-        Console.WriteLine($"[TSA] listening on http://0.0.0.0:{port}/  (cert={pfxPath})");
-        await app.RunAsync();
-
-    }
-
-    private static async Task<byte[]?> ReadRequestBodyAsync(Stream body, int maxBytes, CancellationToken cancellationToken)
-    {
-        var buffer = new byte[4096];
-        using var ms = new MemoryStream();
-
-        while (true)
-        {
-            var read = await body.ReadAsync(buffer, cancellationToken);
-            if (read == 0)
-                return ms.ToArray();
-
-            if (ms.Length + read > maxBytes)
-                return null;
-
-            ms.Write(buffer, 0, read);
+            await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
         }
+        catch (OperationCanceledException)
+        {
+            // Graceful shutdown requested.
+        }
+
+        await server.Stop("TSA server stopping").ConfigureAwait(false);
+
     }
 
 }

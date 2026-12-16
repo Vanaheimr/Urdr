@@ -73,7 +73,7 @@ namespace org.GraphDefined.Vanaheimr.Urdr.Asn1
 
 
         // ---- RFC 2634 - signingCertificate (legacy, SHA-1 only) ----
-        //public const String IdAaSigningCertificate   = "1.2.840.113549.1.9.16.2.12";
+        public const String IdAaSigningCertificate      = "1.2.840.113549.1.9.16.2.12";
 
         // ---- X.500 attribute types ----
         public const String AtCommonName                = "2.5.4.3";

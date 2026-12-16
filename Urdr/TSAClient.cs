@@ -53,14 +53,22 @@ namespace org.GraphDefined.Vanaheimr.Urdr
         private readonly  URL               remoteURL;
         private           Boolean           disposed;
 
-        public const      String            DefaultHTTPUserAgent  = "Vanaheimr Urdr-Client/1.0";
+        public const      String            DefaultHTTPUserAgent      = "Vanaheimr Urdr-Client/1.0";
+        public const      Int32             DefaultMaxResponseBytes   = 32 * 1024;
 
         /// <summary>
         /// The media type of a time-stamp request (RFC 3161 §3.4).
         /// </summary>
-        public static readonly HTTPContentType  TimeStampQuery  = HTTPContentType.TryParse("application/timestamp-query", out var contentType)
-                                                                      ? contentType
+        public static readonly HTTPContentType  TimeStampQuery  = HTTPContentType.TryParse("application/timestamp-query", out var queryContentType)
+                                                                      ? queryContentType
                                                                       : throw new InvalidOperationException("application/timestamp-query is no media type?");
+
+        /// <summary>
+        /// The media type of a time-stamp response (RFC 3161 §3.4).
+        /// </summary>
+        public static readonly HTTPContentType  TimeStampReply  = HTTPContentType.TryParse("application/timestamp-reply", out var replyContentType)
+                                                                      ? replyContentType
+                                                                      : throw new InvalidOperationException("application/timestamp-reply is no media type?");
 
         #endregion
 
@@ -69,29 +77,44 @@ namespace org.GraphDefined.Vanaheimr.Urdr
         /// <summary>
         /// The URL of the Time Stamp Authority service endpoint.
         /// </summary>
-        public String            RemoteURL                { get; }
+        public String                       RemoteURL                   { get; }
 
         /// <summary>
-        /// The trusted certificate of the Time Stamp Authority for verifying responses.
+        /// The pinned certificate of the Time Stamp Authority for verifying responses, if configured.
         /// </summary>
-        public X509Certificate2  TrustedTSACertificate    { get; }
+        public X509Certificate2?            TrustedTSACertificate       { get; }
+
+        /// <summary>
+        /// The trusted Root CA certificates for chain-based verification of responses, if configured.
+        /// </summary>
+        public X509Certificate2Collection?  TrustedRootCertificates     { get; }
+
+        /// <summary>
+        /// Optional additional intermediate or signer certificates for chain-based verification.
+        /// </summary>
+        public X509Certificate2Collection?  ExtraCertificates           { get; }
+
+        /// <summary>
+        /// Revocation checking mode for chain-based verification.
+        /// </summary>
+        public X509RevocationMode           RevocationMode              { get; }
 
         /// <summary>
         /// The HTTP User-Agent to use.
         /// </summary>
-        public String            HTTPUserAgent            { get; }
+        public String                       HTTPUserAgent               { get; }
 
         /// <summary>
         /// The DNS client the TSA's host name is resolved with.
         /// </summary>
-        public IDNSClient?       DNSClient                { get; }
+        public IDNSClient?                  DNSClient                   { get; }
 
         #endregion
 
         #region Constructor(s)
 
         /// <summary>
-        /// Create a new Time Stamp Authority client.
+        /// Create a new Time Stamp Authority client verifying responses against a pinned TSA certificate.
         /// </summary>
         /// <param name="RemoteURL">The URL of the Time Stamp Authority service endpoint (http:// or https://).</param>
         /// <param name="TrustedTSACertificate">The trusted certificate of the Time Stamp Authority for verifying responses.</param>
@@ -103,21 +126,72 @@ namespace org.GraphDefined.Vanaheimr.Urdr
                          IDNSClient?                                                DNSClient,
                          RemoteTLSServerCertificateValidationHandler<IHTTPClient>?  RemoteCertificateValidator   = null,
                          String                                                     HTTPUserAgent                = DefaultHTTPUserAgent)
+            : this(RemoteURL,
+                   DNSClient,
+                   RemoteCertificateValidator,
+                   HTTPUserAgent)
+        {
+            ArgumentNullException.ThrowIfNull(TrustedTSACertificate);
+            this.TrustedTSACertificate = TrustedTSACertificate;
+        }
+
+        /// <summary>
+        /// Create a new Time Stamp Authority client verifying responses via X.509 chain validation against trusted Root CAs.
+        /// </summary>
+        /// <param name="RemoteURL">The URL of the Time Stamp Authority service endpoint (http:// or https://).</param>
+        /// <param name="TrustedRootCertificates">The trusted Root CA certificates (CustomRootTrust).</param>
+        /// <param name="DNSClient">The DNS client the TSA's host name is resolved with.</param>
+        /// <param name="ExtraCertificates">Optional extra intermediate or signer certificates.</param>
+        /// <param name="RevocationMode">Revocation checking mode (default: NoCheck).</param>
+        /// <param name="RemoteCertificateValidator">An optional validator of the TLS certificate of an https:// TSA.</param>
+        /// <param name="HTTPUserAgent">An optional HTTP User-Agent.</param>
+        public TSAClient(String                                                     RemoteURL,
+                         X509Certificate2Collection                                 TrustedRootCertificates,
+                         IDNSClient?                                                DNSClient,
+                         X509Certificate2Collection?                                ExtraCertificates            = null,
+                         X509RevocationMode                                         RevocationMode               = X509RevocationMode.NoCheck,
+                         RemoteTLSServerCertificateValidationHandler<IHTTPClient>?  RemoteCertificateValidator   = null,
+                         String                                                     HTTPUserAgent                = DefaultHTTPUserAgent)
+            : this(RemoteURL,
+                   DNSClient,
+                   RemoteCertificateValidator,
+                   HTTPUserAgent)
+        {
+            ArgumentNullException.ThrowIfNull(TrustedRootCertificates);
+            if (TrustedRootCertificates.Count == 0)
+                throw new ArgumentException("At least one trusted root certificate is required.", nameof(TrustedRootCertificates));
+
+            this.TrustedRootCertificates  = TrustedRootCertificates;
+            this.ExtraCertificates        = ExtraCertificates;
+            this.RevocationMode           = RevocationMode;
+        }
+
+        /// <summary>
+        /// Create a new Time Stamp Authority client in raw-DER relay mode (for forwarding pre-encoded
+        /// RFC 3161 requests via <see cref="SendRaw"/> without local token verification).
+        /// </summary>
+        /// <param name="RemoteURL">The URL of the Time Stamp Authority service endpoint (http:// or https://).</param>
+        /// <param name="DNSClient">The DNS client the TSA's host name is resolved with.</param>
+        /// <param name="RemoteCertificateValidator">An optional validator of the TLS certificate of an https:// TSA.</param>
+        /// <param name="HTTPUserAgent">An optional HTTP User-Agent.</param>
+        public TSAClient(String                                                     RemoteURL,
+                         IDNSClient?                                                DNSClient,
+                         RemoteTLSServerCertificateValidationHandler<IHTTPClient>?  RemoteCertificateValidator   = null,
+                         String                                                     HTTPUserAgent                = DefaultHTTPUserAgent)
         {
 
-            this.RemoteURL              = RemoteURL;
-            this.TrustedTSACertificate  = TrustedTSACertificate;
-            this.HTTPUserAgent          = HTTPUserAgent;
-            this.DNSClient              = DNSClient;
+            this.RemoteURL      = RemoteURL;
+            this.HTTPUserAgent  = HTTPUserAgent;
+            this.DNSClient      = DNSClient;
 
-            this.remoteURL              = URL.TryParse(RemoteURL) ?? throw new ArgumentException($"'{RemoteURL}' is not a URL.", nameof(RemoteURL));
+            this.remoteURL      = URL.TryParse(RemoteURL) ?? throw new ArgumentException($"'{RemoteURL}' is not a URL.", nameof(RemoteURL));
 
-            this.httpClient             = new HTTPClient(
-                                              this.remoteURL,
-                                              HTTPUserAgent:               HTTPUserAgent,
-                                              RemoteCertificateValidator:  RemoteCertificateValidator,
-                                              DNSClient:                   DNSClient
-                                          );
+            this.httpClient     = new HTTPClient(
+                                      this.remoteURL,
+                                      HTTPUserAgent:               HTTPUserAgent,
+                                      RemoteCertificateValidator:  RemoteCertificateValidator,
+                                      DNSClient:                   DNSClient
+                                  );
 
         }
 
@@ -243,6 +317,59 @@ namespace org.GraphDefined.Vanaheimr.Urdr
         #endregion
 
 
+        #region SendRaw            (RequestDer, MaxResponseBytes, CancellationToken)
+
+        /// <summary>
+        /// Relay a pre-encoded DER RFC 3161 TimeStampReq to the remote TSA and return the raw
+        /// DER TimeStampResp bytes without modifying or verifying the token.
+        /// </summary>
+        /// <param name="RequestDer">The DER-encoded RFC 3161 TimeStampReq.</param>
+        /// <param name="MaxResponseBytes">Maximum permitted response body size in bytes (default: 32 KiB).</param>
+        /// <param name="CancellationToken">An optional cancellation token.</param>
+        public async Task<Byte[]>
+
+            SendRaw(Byte[]             RequestDer,
+                    Int32              MaxResponseBytes    = DefaultMaxResponseBytes,
+                    CancellationToken  CancellationToken   = default)
+
+        {
+
+            ArgumentNullException.ThrowIfNull(RequestDer);
+            if (RequestDer.Length == 0)
+                throw new ArgumentException("The DER TimeStampReq must not be empty.", nameof(RequestDer));
+            ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(MaxResponseBytes, 0);
+
+            var httpResponse = await httpClient.POST(
+                                         remoteURL.Path,
+                                         RequestDer,
+                                         TimeStampQuery,
+                                         QueryString:        remoteURL.QueryString,
+                                         CancellationToken:  CancellationToken
+                                     ).ConfigureAwait(false);
+
+            if (httpResponse.HTTPStatusCode.Code is < 200 or > 299)
+                throw new HttpRequestException($"The Time Stamp Authority answered {httpResponse.HTTPStatusCode}.");
+
+            if (httpResponse.ContentType is not null)
+            {
+                var mediaType = $"{httpResponse.ContentType.MediaMainType}/{httpResponse.ContentType.MediaSubType}";
+                if (!String.Equals(mediaType, "application/timestamp-reply", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException($"The Time Stamp Authority answered unexpected Content-Type '{mediaType}'.");
+            }
+
+            var responseBytes = httpResponse.HTTPBody ?? [];
+            if (responseBytes.Length == 0)
+                throw new InvalidDataException("The Time Stamp Authority returned an empty response body.");
+
+            if (responseBytes.Length > MaxResponseBytes)
+                throw new InvalidDataException($"TimeStampResponse exceeds maximum size of {MaxResponseBytes} bytes ({responseBytes.Length} bytes).");
+
+            return responseBytes;
+
+        }
+
+        #endregion
+
         #region SendAndVerify      (TimeStampRequest, CancellationToken)
 
         /// <summary>
@@ -255,22 +382,20 @@ namespace org.GraphDefined.Vanaheimr.Urdr
 
         {
 
-            var httpResponse             = await httpClient.POST(
-                                                     remoteURL.Path,
-                                                     TimeStampRequest.Encode(),
-                                                     TimeStampQuery,
-                                                     QueryString:        remoteURL.QueryString,
-                                                     CancellationToken:  CancellationToken
-                                                 ).ConfigureAwait(false);
+            if (TrustedTSACertificate is null && TrustedRootCertificates is null)
+                throw new InvalidOperationException("This TSAClient was created in raw-relay mode without trusted TSA certificates; use SendRaw(...) or configure trust anchors.");
 
-            if (httpResponse.HTTPStatusCode.Code is < 200 or > 299)
-                throw new HttpRequestException($"The Time Stamp Authority answered {httpResponse.HTTPStatusCode}.");
+            var responseBytes      = await SendRaw(
+                                               TimeStampRequest.Encode(),
+                                               DefaultMaxResponseBytes,
+                                               CancellationToken
+                                           ).ConfigureAwait(false);
 
-            var responseBytes            = httpResponse.HTTPBody ?? [];
+            var timeStampResponse  = TimeStampResponse.Decode(responseBytes);
 
-            var timeStampResponse        = TimeStampResponse.Decode(responseBytes);
-
-            var tstInfo                  = timeStampResponse.Verify(TrustedTSACertificate);
+            var tstInfo            = TrustedTSACertificate is not null
+                                         ? timeStampResponse.Verify(TrustedTSACertificate)
+                                         : timeStampResponse.Verify(TrustedRootCertificates!, ExtraCertificates, RevocationMode);
 
             if (tstInfo.MessageImprint.HashAlgorithm.Algorithm != TimeStampRequest.MessageImprint.HashAlgorithm.Algorithm ||
                !tstInfo.MessageImprint.HashedMessage.SequenceEqual(TimeStampRequest.MessageImprint.HashedMessage))
@@ -285,11 +410,21 @@ namespace org.GraphDefined.Vanaheimr.Urdr
                 throw new InvalidDataException("TimeStampResponse does not match the requested policy.");
 
 
-            var signedCms                = new SignedCms();
+            var signedCms          = new SignedCms();
             signedCms.Decode(timeStampResponse.TimeStampToken!);
 
-            var signerCert               = signedCms.SignerInfos[0].Certificate
-                                               ?? throw new InvalidDataException("No signer certificate found in TimeStampToken!");
+            var candidates         = new X509Certificate2Collection();
+            candidates.AddRange(signedCms.Certificates);
+            if (ExtraCertificates is not null)
+                candidates.AddRange(ExtraCertificates);
+            if (TrustedRootCertificates is not null)
+                candidates.AddRange(TrustedRootCertificates);
+            if (TrustedTSACertificate is not null)
+                candidates.Add(TrustedTSACertificate);
+
+            var signerCert         = TimeStampResponse.FindSignerCertificate(signedCms.SignerInfos[0], candidates)
+                                         ?? TrustedTSACertificate
+                                         ?? throw new InvalidDataException("No signer certificate found in TimeStampToken!");
 
             return new TimeStampResult(
                        tstInfo,
@@ -372,8 +507,6 @@ namespace org.GraphDefined.Vanaheimr.Urdr
                 return;
 
             httpClient.Dispose();
-
-            TrustedTSACertificate.Dispose();
 
             disposed = true;
 

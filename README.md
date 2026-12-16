@@ -3,8 +3,9 @@
 [![CI](https://github.com/Vanaheimr/Urdr/actions/workflows/ci.yml/badge.svg)](https://github.com/Vanaheimr/Urdr/actions/workflows/ci.yml)
 [![Nightly](https://github.com/Vanaheimr/Urdr/actions/workflows/nightly.yml/badge.svg)](https://github.com/Vanaheimr/Urdr/actions/workflows/nightly.yml)
 
-This project implements the *Time-Stamp Protocol* and a *Time Stamping Authority* in C# .NET 10.
-RSA + ECDSA (P-256/P-384/P-521) + SHA-256/384/512 can be used for signing.
+This project implements the *Time-Stamp Protocol* and a *Time Stamping Authority* (RFC 3161) in C# .NET 11.
+RSA + ECDSA (P-256/P-384/P-521) + SHA-256/384/512 can be used for signing, and a single TSA instance accepts SHA-256, SHA-384, and SHA-512 `MessageImprint` requests simultaneously.
+The HTTP/HTTPS TSA endpoint (`TSAHTTPServer`) is built directly on Hermod's `HTTPServer` (no ASP.NET Core / Kestrel dependency) and can run standalone or attach to any existing Hermod `HTTPServer`.
 
 Komplett handgeschriebene ASN.1-DER-Kodierung. Kein
 `System.Formats.Asn1`, kein BouncyCastle für Protokoll-Strukturen.
@@ -54,22 +55,17 @@ mit OpenSSL angesehen werden:
 openssl ts -reply -in README.tsr -text
 ```
 
+## Kernfunktionen
+
+- **Injizierbare Uhr & Fail-Closed:** `TimeStampAuthority` akzeptiert einen `TimeProvider` (Standard: `TimeProvider.System`), einen optionalen `isTimeAvailable`-Callback (liefert bei `false` `PKI_Status.Rejection` mit `PKI_FailureInfo.TimeNotAvailable`) sowie einen dynamischen `accuracyProvider`.
+- **Mehrere Hash-Algorithmen gleichzeitig:** `acceptedHashAlgorithmOids` akzeptiert standardmäßig SHA-256, SHA-384 und SHA-512 parallel (unabhängig vom CMS-Signatur-Digest der TSA) und lässt sich bei Bedarf einschränken.
+- **Zertifikatsketten & Chain-Verifikation:** `CmsSignedDataBuilder` und `TimeStampAuthority` betten vollständige Zertifikatsketten (`certificateChain`) DER-sortiert in `SignedData.certificates` ein (`TsaCertificateFactory` lädt Ketten aus PKCS#12). `TimeStampResponse.Verify(...)` und `TSAClient` prüfen sowohl gegen ein gepinntes TSA-Zertifikat als auch gegen eine Root-CA-Kette (`X509ChainTrustMode.CustomRootTrust`), inkl. kritischer `id-kp-timeStamping`-EKU, Gültigkeit zum `genTime`-Zeitpunkt und RFC-5816-`signingCertificateV2`.
+- **Hermod-HTTP-Endpoint & Raw-DER-Relay:** `TSAHTTPServer` stellt den RFC-3161-HTTP/HTTPS-Endpunkt auf Basis von Hermod `HTTPServer` bereit (standalone oder über `TSAHTTPServer.Attach(...)` an bestehende Server anhängbar, inkl. `415`/`413`/`403` und `AccessCheck`). `TSAClient.SendRaw(...)` leitet vorkodierte DER-Requests ohne eigene Trust-Anchors als Relay weiter.
+
 ## ToDo's
 
-- Test-Vektoren
-- Zertifikatskette statt nur Self-Signed-Cert
-
-### Negativtests
-
-- falsche Nonce
-- falscher MessageImprint
-- falsche Policy
-- Token mit falschem Signer-Zertifikat
-- Zertifikat ohne Time-Stamping-EKU
-- abgelaufenes Zertifikat
-- malformed ASN.1
-- zu großer HTTP-Body
-- falscher Content-Type
+- Standardisierte Test-Vektoren
+- Negativtests erweitern (falsche Nonce, falsche Policy, malformed ASN.1)
 
 
 

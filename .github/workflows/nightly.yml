@@ -29,8 +29,7 @@ jobs:
 
     steps:
       # Before the checkouts: without git in the container, actions/checkout falls
-      # back to downloading a tarball through the REST API, which cannot fetch the
-      # Styx submodule libs/MetrologicalCBOR.NET.
+      # back to downloading a tarball through the REST API.
       - name: Install .NET and test prerequisites (Debian container)
         if: runner.os == 'Linux'
         run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git libicu76 libssl3t64 libstdc++6 openssl tzdata && git config --global --add safe.directory '*'
@@ -44,14 +43,17 @@ jobs:
       # and Urdr.csproj references ..\..\Hermod\... - a SIBLING directory, which references
       # Styx the same way. Both are checked out alongside, as ChargyCore.NET does; neither is
       # pinned, so a breaking change on their master turns this red.
-      #
-      # Styx with its submodule: its CBOR, the SI units and the metrology live in
-      # libs/MetrologicalCBOR.NET, which is empty without it.
       - uses: actions/checkout@v7
         with:
           repository: Vanaheimr/Styx
           path: Styx
-          submodules: true
+
+      # Styx's own sibling: its CBOR, the SI units and the metrology live there,
+      # and Styx.csproj references ..\..\MetrologicalCBOR.NET.
+      - uses: actions/checkout@v7
+        with:
+          repository: Vanaheimr/MetrologicalCBOR.NET
+          path: MetrologicalCBOR.NET
 
       - uses: actions/checkout@v7
         with:

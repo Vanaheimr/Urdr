@@ -51,6 +51,9 @@ public static class TSAServer
             acceptedHashAlgorithmOids: acceptedHashAlgorithmOids,
             certificateChain:          chain);
 
+        if (!tsa.IsCertificateValidAt((timeProvider ?? TimeProvider.System).GetUtcNow()))
+            throw new InvalidOperationException($"The TSA certificate in '{pfxPath}' is expired or not yet valid.");
+
         var bindAddress  = listenAddress ?? IPv4Address.Any;
         var endpointPath = path          ?? HTTPPath.Root;
 

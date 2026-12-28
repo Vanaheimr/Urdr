@@ -116,7 +116,7 @@ namespace org.GraphDefined.Vanaheimr.Urdr
                 w.WriteInteger(Version);
                 MessageImprint.Encode(w);
                 if (ReqPolicy is not null) w.WriteOid(ReqPolicy);
-                if (Nonce is BigInteger n) w.WriteIntegerUnsigned(n);
+                if (Nonce is BigInteger n) w.WriteInteger(n);
                 if (CertReq) w.WriteBoolean(true);
                 TSP_Extension.EncodeImplicit(w, 0, Extensions);
             }
@@ -139,37 +139,22 @@ namespace org.GraphDefined.Vanaheimr.Urdr
             bool certReq = false;
             IReadOnlyList<TSP_Extension> extensions = [];
 
-            while (seq.HasMore)
-            {
+            // The optional fields of a SEQUENCE come at most once each, and in this order.
+            // An explicit certReq FALSE is not DER, but harmless and thus tolerated.
+            if (seq.HasMore && seq.PeekTag() == Asn1Writer.TagOid)
+                policy      = seq.ReadOid();
 
-                var tag = seq.PeekTag();
+            if (seq.HasMore && seq.PeekTag() == Asn1Writer.TagInteger)
+                nonce       = seq.ReadInteger();
 
-                switch (tag)
-                {
+            if (seq.HasMore && seq.PeekTag() == Asn1Writer.TagBoolean)
+                certReq     = seq.ReadBoolean();
 
-                    case Asn1Writer.TagOid:
-                        policy   = seq.ReadOid();
-                        break;
+            if (seq.HasMore && seq.PeekTag() == 0xA0)
+                extensions  = TSP_Extension.DecodeImplicit(ref seq, 0);
 
-                    case Asn1Writer.TagInteger:
-                        nonce    = seq.ReadInteger();
-                        break;
-
-                    case Asn1Writer.TagBoolean:
-                        certReq  = seq.ReadBoolean();
-                        break;
-
-                    default:
-
-                        if (tag == 0xA0) {
-                            extensions = TSP_Extension.DecodeImplicit(ref seq, 0);
-                            break;
-                        }
-                        throw new InvalidDataException($"Unexpected tag 0x{tag:X2} in TimeStampReq.");
-
-                }
-
-            }
+            if (seq.HasMore)
+                throw new InvalidDataException($"Unexpected, repeated or misplaced tag 0x{seq.PeekTag():X2} in TimeStampReq.");
 
             return new TimeStampRequest(
                        mi,

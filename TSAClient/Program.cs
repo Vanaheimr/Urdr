@@ -30,15 +30,13 @@ namespace org.GraphDefined.Vanaheimr.Urdr.Client
     public static class Program
     {
 
+        private const String DefaultURL      = "http://localhost:8080/";
         private const String DefaultCertPath = "tsa.pfx";
 
         private static async Task<Int32> Stamp(Dictionary<String, String> opts)
         {
 
-            var url                       = opts.GetValueOrDefault("url",  "");
-            if (String.IsNullOrWhiteSpace(url))
-                return 0;
-
+            var url                       = opts.GetValueOrDefault("url",  DefaultURL);
             var certPath                  = opts.GetValueOrDefault("cert", DefaultCertPath);
             var password                  = opts.GetValueOrDefault("password");
 
@@ -151,13 +149,14 @@ namespace org.GraphDefined.Vanaheimr.Urdr.Client
 
                 Usage:
                   dotnet run --project TSAClient -- [stamp]
-                       --url http://localhost:8080
+                      [--url http://localhost:8080/]
                       [--cert tsa.pfx] [--password secret]
                       [--in file.bin] [--out response.tsr]
                       [--hash sha256|sha384|sha512]
                       [--policy oid]
 
                 Defaults:
+                  --url   {DefaultURL}
                   --cert  {DefaultCertPath}
                   --hash  sha256
 

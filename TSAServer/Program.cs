@@ -156,20 +156,27 @@ namespace org.GraphDefined.Vanaheimr.Urdr.Server
         public static async Task<Int32> Main(String[] args)
         {
 
-            if (args.Length == 0)
+            try
             {
-                await Serve([]);
-                return 0;
+
+                if (args.Length == 0)
+                    return await Serve([]);
+
+                var cmd  = args[0].ToLowerInvariant();
+                var opts = ParseOptions(args.Skip(1));
+
+                return cmd switch {
+                    "serve"                    => await Serve(opts),
+                    "--help" or "-h" or "help" => PrintUsage(),
+                    _                          => PrintUsage()
+                };
+
             }
-
-            var cmd  = args[0].ToLowerInvariant();
-            var opts = ParseOptions(args.Skip(1));
-
-            return cmd switch {
-                "serve"                    => await Serve(opts),
-                "--help" or "-h" or "help" => PrintUsage(),
-                _                          => PrintUsage()
-            };
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[TSAServer] {ex.Message}");
+                return 1;
+            }
 
         }
 

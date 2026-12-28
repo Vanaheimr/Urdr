@@ -120,15 +120,8 @@ public sealed class CertificateChainTests
             notBefore: now.AddDays(-10),
             notAfter:  now.AddDays(-1));
 
-        var clock = new FakeTimeProvider(now);
-        var tsa   = new TimeStampAuthority(
-            chain.LeafInfo,
-            chain.LeafPrivateKey,
-            timeProvider:     clock,
-            certificateChain: [ chain.IntermediateInfo ]);
-
         var request  = TimeStampRequest.ForData([7, 8, 9], certReq: true);
-        var response = TimeStampResponse.Decode(tsa.Process(request.Encode()));
+        var response = UncheckedTSA.Issue(request, chain.LeafInfo, chain.LeafPrivateKey, [ chain.IntermediateInfo ]);
         var roots    = new X509Certificate2Collection { chain.RootCertificate };
 
         Assert.That(response.TryVerify(roots, out _, out var error), Is.False);
@@ -140,13 +133,8 @@ public sealed class CertificateChainTests
     {
         using var chain = TestCertificateChain.Create(criticalEku: false);
 
-        var tsa = new TimeStampAuthority(
-            chain.LeafInfo,
-            chain.LeafPrivateKey,
-            certificateChain: [ chain.IntermediateInfo ]);
-
         var request  = TimeStampRequest.ForData([9, 8, 7], certReq: true);
-        var response = TimeStampResponse.Decode(tsa.Process(request.Encode()));
+        var response = UncheckedTSA.Issue(request, chain.LeafInfo, chain.LeafPrivateKey, [ chain.IntermediateInfo ]);
         var roots    = new X509Certificate2Collection { chain.RootCertificate };
 
         Assert.That(response.TryVerify(roots, out _, out var error), Is.False);

@@ -19,6 +19,7 @@
 
 using System.Numerics;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using org.GraphDefined.Vanaheimr.Urdr.Asn1;
 using org.GraphDefined.Vanaheimr.Urdr.Crypto;
 
@@ -31,6 +32,8 @@ namespace org.GraphDefined.Vanaheimr.Urdr
     {
         private readonly CertificateInfo               _cert;
         private readonly AsymmetricAlgorithm           _key;
+        private readonly DateTime                      _certNotBefore;
+        private readonly DateTime                      _certNotAfter;
         private readonly IReadOnlyList<CertificateInfo> _certificateChain;
         private readonly string                        _defaultPolicyOid;
         private readonly HashSet<string>               _acceptedPolicyOids;
@@ -48,6 +51,14 @@ namespace org.GraphDefined.Vanaheimr.Urdr
         private DateTime                               _lastGenTime = DateTime.MinValue;
         private long                                   _serialCounter;
 
+        /// <summary>
+        /// Create a new Time Stamp Authority.
+        /// </summary>
+        /// <exception cref="ArgumentException">
+        /// When no token of this authority could ever be verified: the certificate is not reserved for
+        /// time-stamping by a critical extended key usage (RFC 3161 §2.3), or it is not the one of the key.
+        /// Its validity period is checked with each request, as time goes by.
+        /// </exception>
         public TimeStampAuthority(
             CertificateInfo               cert,
             AsymmetricAlgorithm           key,
@@ -65,6 +76,29 @@ namespace org.GraphDefined.Vanaheimr.Urdr
             IEnumerable<string>?          acceptedHashAlgorithmOids = null,
             IEnumerable<CertificateInfo>? certificateChain          = null)
         {
+            ArgumentNullException.ThrowIfNull(cert);
+            ArgumentNullException.ThrowIfNull(key);
+
+            using (var x509 = X509CertificateLoader.LoadCertificate(cert.RawDer))
+            {
+
+                try
+                {
+                    TimeStampResponse.ValidateTsaKeyUsage(x509);
+                }
+                catch (InvalidDataException e)
+                {
+                    throw new ArgumentException(e.Message, nameof(cert), e);
+                }
+
+                if (!IsKeyOf(x509, key))
+                    throw new ArgumentException("The private key does not belong to the TSA certificate.", nameof(key));
+
+                _certNotBefore         = x509.NotBefore.ToUniversalTime();
+                _certNotAfter          = x509.NotAfter. ToUniversalTime();
+
+            }
+
             _cert                      = cert;
             _key                       = key;
             _certificateChain          = certificateChain?.ToArray() ?? [];
@@ -90,6 +124,48 @@ namespace org.GraphDefined.Vanaheimr.Urdr
             _isTimeAvailable           = isTimeAvailable;
         }
 
+        /// <summary>
+        /// Whether the certificate of this authority is within its validity period at the given time.
+        /// </summary>
+        public bool IsCertificateValidAt(DateTimeOffset timestamp)
+            => timestamp.UtcDateTime >= _certNotBefore &&
+               timestamp.UtcDateTime <= _certNotAfter;
+
+        private static bool IsKeyOf(X509Certificate2 certificate, AsymmetricAlgorithm key)
+        {
+            switch (key)
+            {
+
+                case RSA rsa:
+                {
+                    using var publicKey = certificate.GetRSAPublicKey();
+                    if (publicKey is null)
+                        return false;
+
+                    var a = publicKey.ExportParameters(false);
+                    var b = rsa.      ExportParameters(false);
+                    return a.Modulus. AsSpan().SequenceEqual(b.Modulus) &&
+                           a.Exponent.AsSpan().SequenceEqual(b.Exponent);
+                }
+
+                case ECDsa ecdsa:
+                {
+                    using var publicKey = certificate.GetECDsaPublicKey();
+                    if (publicKey is null)
+                        return false;
+
+                    var a = publicKey.ExportParameters(false);
+                    var b = ecdsa.    ExportParameters(false);
+                    return a.Q.X.AsSpan().SequenceEqual(b.Q.X) &&
+                           a.Q.Y.AsSpan().SequenceEqual(b.Q.Y);
+                }
+
+                default:
+                    throw new NotSupportedException("Unsupported key type (only RSA and ECDSA are supported).");
+
+            }
+        }
+
         public byte[] Process(byte[] requestDer)
         {
             TimeStampRequest req;
@@ -101,6 +177,13 @@ namespace org.GraphDefined.Vanaheimr.Urdr
             {
                 return new TimeStampResponse(
                     new PKI_StatusInfo(PKI_Status.Rejection, "malformed request", PKI_FailureInfo.BadDataFormat))
+                    .Encode();
+            }
+
+            if (req.Version != 1)
+            {
+                return new TimeStampResponse(
+                    new PKI_StatusInfo(PKI_Status.Rejection, "unsupported version", PKI_FailureInfo.BadRequest))
                     .Encode();
             }
 
@@ -135,6 +218,15 @@ namespace org.GraphDefined.Vanaheimr.Urdr
                     .Encode();
             }
 
+            // The very time that would be signed, so that no token is issued which nobody can verify.
+            var genTime = GetGenTime();
+            if (!IsCertificateValidAt(genTime))
+            {
+                return new TimeStampResponse(
+                    new PKI_StatusInfo(PKI_Status.Rejection, "TSA certificate expired or not yet valid", PKI_FailureInfo.SystemFailure))
+                    .Encode();
+            }
+
             var serial = _useRandomSerials
                 ? NewSerialNumber()
                 : new BigInteger(Interlocked.Increment(ref _serialCounter));
@@ -147,7 +239,7 @@ namespace org.GraphDefined.Vanaheimr.Urdr
                 policy: responsePolicyOid,
                 messageImprint: req.MessageImprint,
                 serialNumber: serial,
-                genTime: GetGenTime(),
+                genTime: genTime,
                 accuracy: accuracy,
                 ordering: _ordering,
                 nonce: req.Nonce,

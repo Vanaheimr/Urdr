@@ -19,6 +19,7 @@
 
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using org.GraphDefined.Vanaheimr.Urdr.Asn1;
 using org.GraphDefined.Vanaheimr.Urdr.Crypto;
 
 #endregion
@@ -44,10 +45,10 @@ internal sealed class TestCertificate : IDisposable
         return new TestCertificate(CreateCertificate(rsa), rsa);
     }
 
-    public static TestCertificate CreateEcdsa()
+    public static TestCertificate CreateEcdsa(params string[] ekuOids)
     {
         var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        return new TestCertificate(CreateCertificate(ecdsa), ecdsa);
+        return new TestCertificate(CreateCertificate(ecdsa, ekuOids), ecdsa);
     }
 
     private static X509Certificate2 CreateCertificate(RSA rsa)
@@ -64,21 +65,25 @@ internal sealed class TestCertificate : IDisposable
             DateTimeOffset.UtcNow.AddDays(1));
     }
 
-    private static X509Certificate2 CreateCertificate(ECDsa ecdsa)
+    private static X509Certificate2 CreateCertificate(ECDsa ecdsa, string[] ekuOids)
     {
         var request = new CertificateRequest(
             "CN=Unit Test TSA, O=OpenChargingCloud, C=DE",
             ecdsa,
             HashAlgorithmName.SHA256);
 
-        AddTsaExtensions(request);
+        AddTsaExtensions(request, ekuOids);
         return request.CreateSelfSigned(
             DateTimeOffset.UtcNow.AddMinutes(-5),
             DateTimeOffset.UtcNow.AddDays(1));
     }
 
-    private static void AddTsaExtensions(CertificateRequest request)
+    private static void AddTsaExtensions(CertificateRequest request, params string[] ekuOids)
     {
+        var purposes = new OidCollection();
+        foreach (var oid in ekuOids.Length > 0 ? ekuOids : ["1.3.6.1.5.5.7.3.8"])
+            purposes.Add(new Oid(oid));
+
         request.CertificateExtensions.Add(
             new X509BasicConstraintsExtension(
                 certificateAuthority: false,
@@ -91,7 +96,7 @@ internal sealed class TestCertificate : IDisposable
 
         request.CertificateExtensions.Add(
             new X509EnhancedKeyUsageExtension(
-                new OidCollection { new("1.3.6.1.5.5.7.3.8", "Time Stamping") },
+                purposes,
                 critical: true));
     }
 
@@ -188,6 +193,29 @@ internal sealed class TestCertificateChain : IDisposable
         IntermediateCertificate.Dispose();
         LeafCertificate.Dispose();
         LeafPrivateKey.Dispose();
+    }
+}
+
+/// <summary>
+/// Issues tokens a <see cref="TimeStampAuthority"/> refuses to issue, for the tests of the verifier.
+/// </summary>
+internal static class UncheckedTSA
+{
+    public static TimeStampResponse Issue(TimeStampRequest               request,
+                                          CertificateInfo                cert,
+                                          AsymmetricAlgorithm            key,
+                                          IEnumerable<CertificateInfo>?  chain   = null)
+    {
+        var tstInfo = new TSTInfo(
+            OIDMap.DefaultTsaPolicy,
+            request.MessageImprint,
+            serialNumber: 1,
+            genTime:      DateTime.UtcNow,
+            nonce:        request.Nonce);
+
+        return new TimeStampResponse(
+            new PKI_StatusInfo(PKI_Status.Granted),
+            new CmsSignedDataBuilder(cert, key, certificateChain: chain).Build(tstInfo.Encode(), includeCert: true));
     }
 }
 

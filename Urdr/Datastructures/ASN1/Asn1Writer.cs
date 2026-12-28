@@ -193,6 +193,10 @@ namespace org.GraphDefined.Vanaheimr.Urdr.Asn1
             WriteRawTlv(TagInteger, reversed);
         }
 
+        /// <summary>A signed INTEGER of any size, as minimal two's complement.</summary>
+        public void WriteInteger(BigInteger value)
+            => WriteRawTlv(TagInteger, value.ToByteArray(isUnsigned: false, isBigEndian: true));
+
         /// <summary>Big-endian unsigned magnitude (e.g. cert serial number, RSA modulus).</summary>
         public void WriteIntegerUnsigned(ReadOnlySpan<byte> bigEndianMagnitude)
         {

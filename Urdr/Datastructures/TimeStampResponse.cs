@@ -493,7 +493,7 @@ namespace org.GraphDefined.Vanaheimr.Urdr
             return CryptographicOperations.FixedTimeEquals(leftHash, rightHash);
         }
 
-        private static void ValidateTsaCertificate(X509Certificate2 certificate, DateTime genTime)
+        internal static void ValidateTsaCertificate(X509Certificate2 certificate, DateTime genTime)
         {
             var at = DateTime.SpecifyKind(genTime, DateTimeKind.Utc);
             if (at < certificate.NotBefore.ToUniversalTime() ||
@@ -502,6 +502,14 @@ namespace org.GraphDefined.Vanaheimr.Urdr
                 throw new InvalidDataException("TSA-Zertifikat war zum GenTime-Zeitpunkt nicht gültig.");
             }
 
+            ValidateTsaKeyUsage(certificate);
+        }
+
+        /// <summary>
+        /// RFC 3161 §2.3: A critical extended key usage with id-kp-timeStamping as its only purpose.
+        /// </summary>
+        internal static void ValidateTsaKeyUsage(X509Certificate2 certificate)
+        {
             var eku = certificate.Extensions
                 .OfType<X509EnhancedKeyUsageExtension>()
                 .SingleOrDefault();
@@ -512,12 +520,16 @@ namespace org.GraphDefined.Vanaheimr.Urdr
             if (!eku.Critical)
                 throw new InvalidDataException("TSA-Zertifikat muss eine kritische Extended-Key-Usage-Erweiterung enthalten.");
 
-            var hasTimeStampingEku = eku.EnhancedKeyUsages
+            var purposes = eku.EnhancedKeyUsages
                 .Cast<Oid>()
-                .Any(oid => oid.Value == OIDMap.EkuTimeStamping);
+                .ToArray();
 
-            if (!hasTimeStampingEku)
+            if (!purposes.Any(oid => oid.Value == OIDMap.EkuTimeStamping))
                 throw new InvalidDataException("TSA-Zertifikat enthält nicht die Time-Stamping-EKU.");
+
+            // RFC 3161 §2.3: The key is reserved for time-stamping, and nothing else.
+            if (purposes.Length != 1)
+                throw new InvalidDataException("TSA-Zertifikat darf neben der Time-Stamping-EKU keine weiteren Verwendungszwecke enthalten.");
         }
 
     }

@@ -17,5 +17,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Urdr\Urdr.csproj" />
+    <ProjectReference Include="..\TSAClient\TSAClient.csproj" />
   </ItemGroup>
 </Project>

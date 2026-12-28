@@ -69,4 +69,29 @@ public sealed class TimeStampRequestTests
             () => TimeStampRequest.Decode(withTrailingGarbage),
             Throws.InstanceOf<InvalidDataException>());
     }
+
+    [Test]
+    public void Decode_Rejects_RepeatedOrMisplacedFields()
+    {
+        Assert.Multiple(() =>
+        {
+            Assert.That(() => Decode(w => { w.WriteInteger(1);     w.WriteInteger(2);      }), Throws.InstanceOf<InvalidDataException>(), "nonce twice");
+            Assert.That(() => Decode(w => { w.WriteBoolean(true);  w.WriteBoolean(true);   }), Throws.InstanceOf<InvalidDataException>(), "certReq twice");
+            Assert.That(() => Decode(w => { w.WriteBoolean(true);  w.WriteInteger(1);      }), Throws.InstanceOf<InvalidDataException>(), "nonce after certReq");
+            Assert.That(() => Decode(w => { w.WriteInteger(1);     w.WriteOid("1.2.3.4");  }), Throws.InstanceOf<InvalidDataException>(), "policy after nonce");
+            Assert.That(() => Decode(w => { w.WriteOid("1.2.3.4"); w.WriteInteger(1); w.WriteBoolean(true); }), Throws.Nothing);
+        });
+
+        static TimeStampRequest Decode(Action<Asn1Writer> optionalFields)
+        {
+            var w = new Asn1Writer();
+            using (w.PushSequence())
+            {
+                w.WriteInteger(1);
+                new MessageImprint(AlgorithmIdentifier.Sha256, new byte[32]).Encode(w);
+                optionalFields(w);
+            }
+            return TimeStampRequest.Decode(w.ToArray());
+        }
+    }
 }

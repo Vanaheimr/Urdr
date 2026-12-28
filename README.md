@@ -60,12 +60,13 @@ openssl ts -reply -in README.tsr -text
 - **Injizierbare Uhr & Fail-Closed:** `TimeStampAuthority` akzeptiert einen `TimeProvider` (Standard: `TimeProvider.System`), einen optionalen `isTimeAvailable`-Callback (liefert bei `false` `PKI_Status.Rejection` mit `PKI_FailureInfo.TimeNotAvailable`) sowie einen dynamischen `accuracyProvider`.
 - **Mehrere Hash-Algorithmen gleichzeitig:** `acceptedHashAlgorithmOids` akzeptiert standardmäßig SHA-256, SHA-384 und SHA-512 parallel (unabhängig vom CMS-Signatur-Digest der TSA) und lässt sich bei Bedarf einschränken.
 - **Zertifikatsketten & Chain-Verifikation:** `CmsSignedDataBuilder` und `TimeStampAuthority` betten vollständige Zertifikatsketten (`certificateChain`) DER-sortiert in `SignedData.certificates` ein (`TsaCertificateFactory` lädt Ketten aus PKCS#12). `TimeStampResponse.Verify(...)` und `TSAClient` prüfen sowohl gegen ein gepinntes TSA-Zertifikat als auch gegen eine Root-CA-Kette (`X509ChainTrustMode.CustomRootTrust`), inkl. kritischer `id-kp-timeStamping`-EKU, Gültigkeit zum `genTime`-Zeitpunkt und RFC-5816-`signingCertificateV2`.
+- **Eigenes Zertifikat wird geprüft:** `TimeStampAuthority` nimmt nur ein Zertifikat an, das zum Schlüssel passt und dessen kritische EKU ausschließlich `id-kp-timeStamping` nennt (RFC 3161 §2.3). Außerhalb seiner Gültigkeit werden Requests mit `PKI_FailureInfo.SystemFailure` abgelehnt; `TSAServer` startet dann gar nicht erst.
 - **Hermod-HTTP-Endpoint & Raw-DER-Relay:** `TSAHTTPServer` stellt den RFC-3161-HTTP/HTTPS-Endpunkt auf Basis von Hermod `HTTPServer` bereit (standalone oder über `TSAHTTPServer.Attach(...)` an bestehende Server anhängbar, inkl. `415`/`413`/`403` und `AccessCheck`). `TSAClient.SendRaw(...)` leitet vorkodierte DER-Requests ohne eigene Trust-Anchors als Relay weiter.
 
 ## ToDo's
 
 - Standardisierte Test-Vektoren
-- Negativtests erweitern (falsche Nonce, falsche Policy, malformed ASN.1)
+- Negativtests erweitern (Antworten mit falscher Nonce oder falscher Policy)
 
 
 

@@ -501,6 +501,127 @@ public sealed class TimeStampAuthorityTests
         });
     }
 
+    [TestCase("-5")]
+    [TestCase("-128")]
+    [TestCase("0")]
+    [TestCase("-170141183460469231731687303715884105729")]
+    public void Process_EchoesAnyIntegerAsNonce(string nonceText)
+    {
+        using var cert = TestCertificate.CreateEcdsa();
+        var tsa        = new TimeStampAuthority(cert.Info, cert.PrivateKey);
+        var nonce      = BigInteger.Parse(nonceText);
+        var request    = new TimeStampRequest(TimeStampRequest.ForData([1, 2, 3]).MessageImprint, nonce: nonce);
+
+        var tstInfo    = TimeStampResponse.Decode(tsa.Process(request.Encode())).Verify(cert.Certificate);
+
+        Assert.That(tstInfo.Nonce, Is.EqualTo(nonce));
+    }
+
+    [TestCase(0)]
+    [TestCase(2)]
+    public void Process_Rejects_UnsupportedVersion(int version)
+    {
+        using var cert = TestCertificate.CreateEcdsa();
+        var tsa        = new TimeStampAuthority(cert.Info, cert.PrivateKey);
+        var request    = new TimeStampRequest(TimeStampRequest.ForData([1, 2, 3]).MessageImprint, version: version);
+
+        AssertRejected(tsa, request, PKI_FailureInfo.BadRequest);
+    }
+
+    [Test]
+    public void Process_Rejects_WhileCertificateIsNotValid()
+    {
+        using var cert = TestCertificate.CreateEcdsa();
+        var clock      = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var tsa        = new TimeStampAuthority(cert.Info, cert.PrivateKey, timeProvider: clock);
+        var request    = TimeStampRequest.ForData([1, 2, 3]);
+
+        clock.SetUtcNow(new DateTimeOffset(cert.Certificate.NotBefore).AddSeconds(-1));
+        AssertRejected(tsa, request, PKI_FailureInfo.SystemFailure);
+
+        clock.SetUtcNow(new DateTimeOffset(cert.Certificate.NotAfter));
+        Assert.That(TimeStampResponse.Decode(tsa.Process(request.Encode())).Status.Status, Is.EqualTo(PKI_Status.Granted));
+
+        clock.SetUtcNow(new DateTimeOffset(cert.Certificate.NotAfter).AddSeconds(1));
+        AssertRejected(tsa, request, PKI_FailureInfo.SystemFailure);
+    }
+
+    [Test]
+    public void Constructor_Rejects_KeyOfAnotherCertificate()
+    {
+        using var ecdsa1 = TestCertificate.CreateEcdsa();
+        using var ecdsa2 = TestCertificate.CreateEcdsa();
+        using var rsa1   = TestCertificate.CreateRsa();
+        using var rsa2   = TestCertificate.CreateRsa();
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(() => new TimeStampAuthority(ecdsa1.Info, ecdsa2.PrivateKey), Throws.ArgumentException);
+            Assert.That(() => new TimeStampAuthority(rsa1.Info,   rsa2.PrivateKey),   Throws.ArgumentException);
+            Assert.That(() => new TimeStampAuthority(ecdsa1.Info, rsa1.PrivateKey),   Throws.ArgumentException);
+        });
+    }
+
+    [Test]
+    public void Constructor_Rejects_CertificateNotReservedForTimeStamping()
+    {
+        using var noEku       = TestCertificateChain.Create(includeTimeStampEku: false);
+        using var nonCritical = TestCertificateChain.Create(criticalEku: false);
+        using var other       = TestCertificate.CreateEcdsa("1.3.6.1.5.5.7.3.2");
+        using var additional  = TestCertificate.CreateEcdsa(OIDMap.EkuTimeStamping, "1.3.6.1.5.5.7.3.2");
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(() => new TimeStampAuthority(noEku.LeafInfo,       noEku.LeafPrivateKey),       Throws.ArgumentException);
+            Assert.That(() => new TimeStampAuthority(nonCritical.LeafInfo, nonCritical.LeafPrivateKey), Throws.ArgumentException);
+            Assert.That(() => new TimeStampAuthority(other.Info,           other.PrivateKey),           Throws.ArgumentException);
+            Assert.That(() => new TimeStampAuthority(additional.Info,      additional.PrivateKey),      Throws.ArgumentException);
+        });
+    }
+
+    [Test]
+    public void Verify_Rejects_CertificateWithAdditionalKeyPurpose()
+    {
+        using var cert = TestCertificate.CreateEcdsa(OIDMap.EkuTimeStamping, "1.3.6.1.5.5.7.3.2");
+        var response   = UncheckedTSA.Issue(TimeStampRequest.ForData([1, 2, 3]), cert.Info, cert.PrivateKey);
+
+        Assert.That(response.TryVerify(cert.Certificate, out _, out var error), Is.False);
+        Assert.That(error, Does.Contain("weiteren Verwendungszwecke"));
+    }
+
+    [Test]
+    public void Process_AnswersEveryMutatedRequest()
+    {
+        using var cert = TestCertificate.CreateEcdsa();
+        var tsa        = new TimeStampAuthority(cert.Info, cert.PrivateKey);
+        var valid      = TimeStampRequest.ForData([1, 2, 3], policy: OIDMap.DefaultTsaPolicy).Encode();
+        var random     = new Random(3161);
+
+        for (var i = 0; i < 5000; i++)
+        {
+            var mutated = (byte[]) valid.Clone();
+            for (var j = random.Next(1, 4); j > 0; j--)
+                mutated[random.Next(mutated.Length)] = (byte) random.Next(256);
+
+            Assert.That(
+                () => TimeStampResponse.Decode(tsa.Process(mutated)),
+                Throws.Nothing,
+                Convert.ToHexString(mutated));
+        }
+    }
+
+    private static void AssertRejected(TimeStampAuthority tsa, TimeStampRequest request, PKI_FailureInfo failureInfo)
+    {
+        var response = TimeStampResponse.Decode(tsa.Process(request.Encode()));
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(response.Status.Status,      Is.EqualTo(PKI_Status.Rejection));
+            Assert.That(response.Status.FailureInfo, Is.EqualTo(failureInfo));
+            Assert.That(response.TimeStampToken,     Is.Null);
+        });
+    }
+
     private static void AssertTimestampEndToEnd(TestCertificate cert, byte[] payload)
     {
         var tsa = new TimeStampAuthority(cert.Info, cert.PrivateKey);

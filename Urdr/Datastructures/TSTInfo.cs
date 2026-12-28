@@ -103,7 +103,7 @@ namespace org.GraphDefined.Vanaheimr.Urdr
                 w.WriteGeneralizedTime(GenTime);
                 Accuracy?.Encode(w);
                 if (Ordering) w.WriteBoolean(true); // DEFAULT FALSE
-                if (Nonce is BigInteger n) w.WriteIntegerUnsigned(n);
+                if (Nonce is BigInteger n) w.WriteInteger(n); // any INTEGER, also a negative one
                 if (TsaGeneralName is not null)
                 {
                     using (w.PushExplicit(0))

@@ -60,6 +60,13 @@ jobs:
           repository: Vanaheimr/Hermod
           path: Hermod
 
+      # Hermod's own sibling: its TOTP core lives there, and Hermod.csproj
+      # references ..\..\TOTP.NET.
+      - uses: actions/checkout@v7
+        with:
+          repository: Vanaheimr/TOTP.NET
+          path: TOTP.NET
+
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '11.0.x'

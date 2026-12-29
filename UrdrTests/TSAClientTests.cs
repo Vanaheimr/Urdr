@@ -18,6 +18,7 @@
 #region Usings
 
 using System.Net.Sockets;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -148,6 +149,135 @@ public sealed class TSAClientTests
         });
 
     }
+
+
+    #region Answers to another nonce or policy
+
+    private const String RequestedPolicy  = "1.3.6.1.4.1.99999.1.10";
+    private const String OtherPolicy      = "1.3.6.1.4.1.99999.1.11";
+
+    /// <summary>
+    /// Ask a TSA that changes the request before it answers it. The token is thus properly signed and
+    /// valid in itself, and only the client can tell that it is no answer to what was asked.
+    /// </summary>
+    private static async Task<TimeStampResult> Ask(TimeStampRequest                          Request,
+                                                   Func<TimeStampRequest, TimeStampRequest>  Change,
+                                                   CancellationToken                         CancellationToken)
+    {
+
+        using var cert    = TestCertificate.CreateEcdsa();
+
+              var tsa     = new TimeStampAuthority(
+                                cert.Info,
+                                cert.PrivateKey,
+                                policyOid:           RequestedPolicy,
+                                acceptedPolicyOids:  [RequestedPolicy, OtherPolicy]
+                            );
+
+        using var server  = new LoopbackTSA(request => tsa.Process(Change(TimeStampRequest.Decode(request)).Encode()));
+
+        using var client  = new TSAClient(
+                                $"http://127.0.0.1:{server.Port}/",
+                                cert.Certificate,
+                                DNSClient: null
+                            );
+
+        return await client.SendAndVerify(Request, CancellationToken);
+
+    }
+
+    private static TimeStampRequest RequestWith(BigInteger?  Nonce,
+                                                String?      Policy)
+
+        => new (
+               new MessageImprint(AlgorithmIdentifier.Sha256, SHA256.HashData([1, 2, 3])),
+               Policy,
+               Nonce
+           );
+
+
+    [Test]
+    [CancelAfter(20000)]
+    public async Task AnAnswerWithAnotherNonceIsRejected(CancellationToken CancellationToken)
+    {
+        await Assert.ThatAsync(
+            async () => await Ask(RequestWith(4711, RequestedPolicy),
+                                  request => RequestWith(4712, request.ReqPolicy),
+                                  CancellationToken),
+            Throws.InstanceOf<InvalidDataException>().With.Message.Contains("Nonce")
+        );
+    }
+
+    [Test]
+    [CancelAfter(20000)]
+    public async Task AnAnswerWithoutTheNonceIsRejected(CancellationToken CancellationToken)
+    {
+        await Assert.ThatAsync(
+            async () => await Ask(RequestWith(4711, RequestedPolicy),
+                                  request => RequestWith(null, request.ReqPolicy),
+                                  CancellationToken),
+            Throws.InstanceOf<InvalidDataException>().With.Message.Contains("Nonce")
+        );
+    }
+
+    [Test]
+    [CancelAfter(20000)]
+    public async Task AnAnswerWithANonceNobodyAskedForIsRejected(CancellationToken CancellationToken)
+    {
+        await Assert.ThatAsync(
+            async () => await Ask(RequestWith(null, RequestedPolicy),
+                                  request => RequestWith(4711, request.ReqPolicy),
+                                  CancellationToken),
+            Throws.InstanceOf<InvalidDataException>().With.Message.Contains("Nonce")
+        );
+    }
+
+    [Test]
+    [CancelAfter(20000)]
+    public async Task AnAnswerWithAnotherPolicyIsRejected(CancellationToken CancellationToken)
+    {
+        await Assert.ThatAsync(
+            async () => await Ask(RequestWith(4711, RequestedPolicy),
+                                  request => RequestWith(request.Nonce, OtherPolicy),
+                                  CancellationToken),
+            Throws.InstanceOf<InvalidDataException>().With.Message.Contains("policy")
+        );
+    }
+
+    /// <summary>
+    /// The counterpart of the rejections: the same TSA, but it answers what was asked.
+    /// </summary>
+    [Test]
+    [CancelAfter(20000)]
+    public async Task AnAnswerWithTheNonceAndPolicyOfTheRequestIsAccepted(CancellationToken CancellationToken)
+    {
+
+        var result = await Ask(RequestWith(4711, OtherPolicy), request => request, CancellationToken);
+
+        Assert.Multiple(() => {
+            Assert.That(result.TstInfo.Nonce,   Is.EqualTo(new BigInteger(4711)));
+            Assert.That(result.TstInfo.Policy,  Is.EqualTo(OtherPolicy));
+        });
+
+    }
+
+    /// <summary>
+    /// Whoever asks for no policy gets the one of the TSA's choice (RFC 3161 §2.4.1).
+    /// </summary>
+    [Test]
+    [CancelAfter(20000)]
+    public async Task WithoutARequestedPolicyAnyPolicyIsAccepted(CancellationToken CancellationToken)
+    {
+
+        var result = await Ask(RequestWith(4711, null),
+                               request => RequestWith(request.Nonce, OtherPolicy),
+                               CancellationToken);
+
+        Assert.That(result.TstInfo.Policy, Is.EqualTo(OtherPolicy));
+
+    }
+
+    #endregion
 
 
     #region (private) LoopbackTSA

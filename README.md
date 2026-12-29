@@ -66,7 +66,6 @@ openssl ts -reply -in README.tsr -text
 ## ToDo's
 
 - Standardisierte Test-Vektoren
-- Negativtests erweitern (Antworten mit falscher Nonce oder falscher Policy)
 
 
 

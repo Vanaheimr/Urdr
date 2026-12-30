@@ -88,6 +88,9 @@ namespace org.GraphDefined.Vanaheimr.Urdr
                 token = w.ToArray();
             }
 
+            if (seq.HasMore)
+                throw new InvalidDataException("Trailing data after the TimeStampToken.");
+
             return new TimeStampResponse(status, token);
 
         }
@@ -156,7 +159,7 @@ namespace org.GraphDefined.Vanaheimr.Urdr
 
             VerifySigningCertificateAttribute(signerInfo, trustedTsaCertificate);
 
-            var tstInfo = TSTInfo.Decode(signedCms.ContentInfo.Content);
+            var tstInfo = DecodeTSTInfo(signedCms);
             ValidateTsaCertificate(trustedTsaCertificate, tstInfo.GenTime);
 
             return tstInfo;
@@ -198,7 +201,7 @@ namespace org.GraphDefined.Vanaheimr.Urdr
 
             VerifySigningCertificateAttribute(signerInfo, signerCert);
 
-            var tstInfo = TSTInfo.Decode(signedCms.ContentInfo.Content);
+            var tstInfo = DecodeTSTInfo(signedCms);
             ValidateTsaCertificate(signerCert, tstInfo.GenTime);
             ValidateCertificateChain(signerCert, tstInfo.GenTime, trustedRootCertificates, extraStore, revocationMode);
 
@@ -275,6 +278,17 @@ namespace org.GraphDefined.Vanaheimr.Urdr
                 throw new InvalidDataException("Falscher ContentType – kein id-ct-TSTInfo.");
 
             return (signedCms, signedCms.SignerInfos[0]);
+        }
+
+        private static TSTInfo DecodeTSTInfo(SignedCms signedCms)
+        {
+            var tstInfo = TSTInfo.Decode(signedCms.ContentInfo.Content);
+
+            // RFC 3161 §2.4.2 only defines version 1: what another one means, nobody can tell.
+            if (tstInfo.Version != 1)
+                throw new InvalidDataException($"Unsupported TSTInfo version {tstInfo.Version}.");
+
+            return tstInfo;
         }
 
         private static void ValidateCertificateChain(

@@ -19,6 +19,7 @@ you edit.
 | The HTTP endpoint, standalone or attached to a server | `Urdr/TSAHTTPServer.cs` |
 | Command line programs | `TSAClient/`, `TSAServer/` |
 | Tests | `UrdrTests/` |
+| Fixed requests and responses made by OpenSSL | `UrdrTests/TestVectors/` |
 
 `TSAClient` is both a class of the library and the name of the command line
 project. HTTP, DNS and TLS come from
@@ -94,6 +95,8 @@ dotnet test UrdrTests/UrdrTests.csproj --configuration Release --no-build
 - For changes to what is on the wire, let OpenSSL check it too, in both
   directions. A mistake Urdr makes when writing and when reading is not seen by
   its own round trip.
+- A case of the wire format that is worth keeping becomes a vector: add it to
+  `UrdrTests/TestVectors/generate.sh`, never make it with Urdr.
 - Start servers on `IPPort.Zero` and read the port from `TCPPort`.
 
 ## Style

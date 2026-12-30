@@ -63,11 +63,13 @@ openssl ts -reply -in README.tsr -text
 - **Eigenes Zertifikat wird geprüft:** `TimeStampAuthority` nimmt nur ein Zertifikat an, das zum Schlüssel passt und dessen kritische EKU ausschließlich `id-kp-timeStamping` nennt (RFC 3161 §2.3). Außerhalb seiner Gültigkeit werden Requests mit `PKI_FailureInfo.SystemFailure` abgelehnt; `TSAServer` startet dann gar nicht erst.
 - **Hermod-HTTP-Endpoint & Raw-DER-Relay:** `TSAHTTPServer` stellt den RFC-3161-HTTP/HTTPS-Endpunkt auf Basis von Hermod `HTTPServer` bereit (standalone oder über `TSAHTTPServer.Attach(...)` an bestehende Server anhängbar, inkl. `415`/`413`/`403` und `AccessCheck`). `TSAClient.SendRaw(...)` leitet vorkodierte DER-Requests ohne eigene Trust-Anchors als Relay weiter.
 
-## ToDo's
+## Test-Vektoren
 
-- Standardisierte Test-Vektoren
-
-
+[UrdrTests/TestVectors](UrdrTests/TestVectors/README.md) enthält feste Requests und
+Responses als `.tsq`- und `.tsr`-Dateien, gültige wie absichtlich falsche, samt
+Sollwerten in `vectors.json`. Sie sind mit OpenSSL erzeugt und hängen nicht von
+Urdr ab, lassen sich also auch für andere Implementierungen verwenden. Einen
+offiziellen Satz zu RFC 3161 gibt es unseres Wissens nicht.
 
 
 ## Interop-Test mit OpenSSL
@@ -343,3 +345,8 @@ new TimeStampAuthority(
    aus dem Originalzertifikat (inkl. ggf. führendem `0x00` für Vorzeichen)
    und emittieren sie 1:1 — nicht aus `X509Certificate.GetSerialNumber()`
    konstruieren (das ist little-endian und ohne Sign-Padding).
+
+7. **Optionale Felder einer `SEQUENCE`** kommen höchstens einmal und in der
+   Reihenfolge der Definition, in `TimeStampReq` wie in `TSTInfo`. Alles andere
+   wird abgelehnt, ebenso Felder nach dem Token in `TimeStampResp` und ein
+   `TSTInfo` mit einer anderen Version als 1.

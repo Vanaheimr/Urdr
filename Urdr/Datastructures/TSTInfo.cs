@@ -133,37 +133,27 @@ namespace org.GraphDefined.Vanaheimr.Urdr
             byte[]? tsaGeneralName = null;
             IReadOnlyList<TSP_Extension> extensions = [];
 
-            while (seq.HasMore)
-            {
-                byte tag = seq.PeekTag();
+            // The optional fields of a SEQUENCE come at most once each, and in this order.
+            // An explicit ordering FALSE is not DER, but harmless and thus tolerated.
+            if (seq.HasMore && seq.PeekTag() == Asn1Writer.TagSequence)
+                acc = Accuracy.Decode(ref seq);
 
-                if (tag == Asn1Writer.TagSequence)
-                {
-                    // Accuracy jetzt vollständig parsen
-                    acc = Accuracy.Decode(ref seq);
-                }
-                else if (tag == Asn1Writer.TagBoolean)
-                {
-                    ordering = seq.ReadBoolean();
-                }
-                else if (tag == Asn1Writer.TagInteger)
-                {
-                    nonce = seq.ReadInteger();
-                }
-                else if (tag == 0xA0) // [0] EXPLICIT GeneralName (TSA)
-                {
-                    var tlv = seq.ReadAny();
-                    tsaGeneralName = tlv.Content.ToArray(); // Roh-Bytes für spätere Verwendung
-                }
-                else if (tag == 0xA1) // [1] IMPLICIT Extensions
-                {
-                    extensions = TSP_Extension.DecodeImplicit(ref seq, 1);
-                }
-                else
-                {
-                    throw new InvalidDataException($"Unexpected tag 0x{tag:X2} in TSTInfo.");
-                }
-            }
+            if (seq.HasMore && seq.PeekTag() == Asn1Writer.TagBoolean)
+                ordering = seq.ReadBoolean();
+
+            if (seq.HasMore && seq.PeekTag() == Asn1Writer.TagInteger)
+                nonce = seq.ReadInteger();
+
+            // [0] EXPLICIT GeneralName: kept verbatim for later use
+            if (seq.HasMore && seq.PeekTag() == 0xA0)
+                tsaGeneralName = seq.ReadAny().Content.ToArray();
+
+            // [1] IMPLICIT Extensions
+            if (seq.HasMore && seq.PeekTag() == 0xA1)
+                extensions = TSP_Extension.DecodeImplicit(ref seq, 1);
+
+            if (seq.HasMore)
+                throw new InvalidDataException($"Unexpected, repeated or misplaced tag 0x{seq.PeekTag():X2} in TSTInfo.");
 
             return new TSTInfo(
                 policy: policy,

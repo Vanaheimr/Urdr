@@ -16,6 +16,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="TestVectors\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Urdr\Urdr.csproj" />
     <ProjectReference Include="..\TSAClient\TSAClient.csproj" />
   </ItemGroup>

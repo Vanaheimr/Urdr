@@ -1,0 +1,7 @@
+# DER is compared byte by byte: no line ending may ever be "corrected" in it.
+*.der  binary
+*.tsq  binary
+*.tsr  binary
+
+*.json text eol=lf
+*.sh   text eol=lf

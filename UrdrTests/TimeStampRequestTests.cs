@@ -23,75 +23,78 @@ using org.GraphDefined.Vanaheimr.Urdr.Asn1;
 
 #endregion
 
-namespace org.GraphDefined.Vanaheimr.Urdr.Tests;
-
-[TestFixture]
-public sealed class TimeStampRequestTests
+namespace org.GraphDefined.Vanaheimr.Urdr.Tests
 {
-    [Test]
-    public void EncodeDecode_RoundTrips_OptionalFields()
+
+    [TestFixture]
+    public sealed class TimeStampRequestTests
     {
-        var request = new TimeStampRequest(
-            new MessageImprint(AlgorithmIdentifier.Sha384, Enumerable.Repeat((byte)0x42, 48).ToArray()),
-            reqPolicy: "1.2.3.4.5",
-            nonce: new BigInteger(123456789),
-            certReq: true,
-            extensions:
-            [
-                new TSP_Extension("1.2.3.4.5.6", IsCritical: true, Value: [0x05, 0x00])
-            ]);
-
-        var decoded = TimeStampRequest.Decode(request.Encode());
-
-        Assert.Multiple(() =>
+        [Test]
+        public void EncodeDecode_RoundTrips_OptionalFields()
         {
-            Assert.That(decoded.Version, Is.EqualTo(1));
-            Assert.That(decoded.ReqPolicy, Is.EqualTo(request.ReqPolicy));
-            Assert.That(decoded.Nonce, Is.EqualTo(request.Nonce));
-            Assert.That(decoded.CertReq, Is.True);
-            Assert.That(decoded.MessageImprint.HashAlgorithm.Algorithm, Is.EqualTo(OIDMap.Sha384));
-            Assert.That(decoded.MessageImprint.HashedMessage, Is.EqualTo(request.MessageImprint.HashedMessage));
-            Assert.That(decoded.Extensions, Has.Count.EqualTo(1));
-            Assert.That(decoded.Extensions[0].Oid, Is.EqualTo("1.2.3.4.5.6"));
-            Assert.That(decoded.Extensions[0].IsCritical, Is.True);
-            Assert.That(decoded.Extensions[0].Value, Is.EqualTo(new byte[] { 0x05, 0x00 }));
-        });
-    }
+            var request = new TimeStampRequest(
+                new MessageImprint(AlgorithmIdentifier.Sha384, Enumerable.Repeat((byte)0x42, 48).ToArray()),
+                reqPolicy: "1.2.3.4.5",
+                nonce: new BigInteger(123456789),
+                certReq: true,
+                extensions:
+                [
+                    new TSP_Extension("1.2.3.4.5.6", IsCritical: true, Value: [0x05, 0x00])
+                ]);
 
-    [Test]
-    public void Decode_Rejects_TrailingBytes()
-    {
-        var request = TimeStampRequest.ForData([1, 2, 3], certReq: true);
-        var der = request.Encode();
-        var withTrailingGarbage = der.Concat(new byte[] { 0x05, 0x00 }).ToArray();
+            var decoded = TimeStampRequest.Decode(request.Encode());
 
-        Assert.That(
-            () => TimeStampRequest.Decode(withTrailingGarbage),
-            Throws.InstanceOf<InvalidDataException>());
-    }
-
-    [Test]
-    public void Decode_Rejects_RepeatedOrMisplacedFields()
-    {
-        Assert.Multiple(() =>
-        {
-            Assert.That(() => Decode(w => { w.WriteInteger(1);     w.WriteInteger(2);      }), Throws.InstanceOf<InvalidDataException>(), "nonce twice");
-            Assert.That(() => Decode(w => { w.WriteBoolean(true);  w.WriteBoolean(true);   }), Throws.InstanceOf<InvalidDataException>(), "certReq twice");
-            Assert.That(() => Decode(w => { w.WriteBoolean(true);  w.WriteInteger(1);      }), Throws.InstanceOf<InvalidDataException>(), "nonce after certReq");
-            Assert.That(() => Decode(w => { w.WriteInteger(1);     w.WriteOid("1.2.3.4");  }), Throws.InstanceOf<InvalidDataException>(), "policy after nonce");
-            Assert.That(() => Decode(w => { w.WriteOid("1.2.3.4"); w.WriteInteger(1); w.WriteBoolean(true); }), Throws.Nothing);
-        });
-
-        static TimeStampRequest Decode(Action<Asn1Writer> optionalFields)
-        {
-            var w = new Asn1Writer();
-            using (w.PushSequence())
+            Assert.Multiple(() =>
             {
-                w.WriteInteger(1);
-                new MessageImprint(AlgorithmIdentifier.Sha256, new byte[32]).Encode(w);
-                optionalFields(w);
+                Assert.That(decoded.Version, Is.EqualTo(1));
+                Assert.That(decoded.ReqPolicy, Is.EqualTo(request.ReqPolicy));
+                Assert.That(decoded.Nonce, Is.EqualTo(request.Nonce));
+                Assert.That(decoded.CertReq, Is.True);
+                Assert.That(decoded.MessageImprint.HashAlgorithm.Algorithm, Is.EqualTo(OIDMap.Sha384));
+                Assert.That(decoded.MessageImprint.HashedMessage, Is.EqualTo(request.MessageImprint.HashedMessage));
+                Assert.That(decoded.Extensions, Has.Count.EqualTo(1));
+                Assert.That(decoded.Extensions[0].Oid, Is.EqualTo("1.2.3.4.5.6"));
+                Assert.That(decoded.Extensions[0].IsCritical, Is.True);
+                Assert.That(decoded.Extensions[0].Value, Is.EqualTo(new byte[] { 0x05, 0x00 }));
+            });
+        }
+
+        [Test]
+        public void Decode_Rejects_TrailingBytes()
+        {
+            var request = TimeStampRequest.ForData([1, 2, 3], certReq: true);
+            var der = request.Encode();
+            var withTrailingGarbage = der.Concat(new byte[] { 0x05, 0x00 }).ToArray();
+
+            Assert.That(
+                () => TimeStampRequest.Decode(withTrailingGarbage),
+                Throws.InstanceOf<InvalidDataException>());
+        }
+
+        [Test]
+        public void Decode_Rejects_RepeatedOrMisplacedFields()
+        {
+            Assert.Multiple(() =>
+            {
+                Assert.That(() => Decode(w => { w.WriteInteger(1);     w.WriteInteger(2);      }), Throws.InstanceOf<InvalidDataException>(), "nonce twice");
+                Assert.That(() => Decode(w => { w.WriteBoolean(true);  w.WriteBoolean(true);   }), Throws.InstanceOf<InvalidDataException>(), "certReq twice");
+                Assert.That(() => Decode(w => { w.WriteBoolean(true);  w.WriteInteger(1);      }), Throws.InstanceOf<InvalidDataException>(), "nonce after certReq");
+                Assert.That(() => Decode(w => { w.WriteInteger(1);     w.WriteOid("1.2.3.4");  }), Throws.InstanceOf<InvalidDataException>(), "policy after nonce");
+                Assert.That(() => Decode(w => { w.WriteOid("1.2.3.4"); w.WriteInteger(1); w.WriteBoolean(true); }), Throws.Nothing);
+            });
+
+            static TimeStampRequest Decode(Action<Asn1Writer> optionalFields)
+            {
+                var w = new Asn1Writer();
+                using (w.PushSequence())
+                {
+                    w.WriteInteger(1);
+                    new MessageImprint(AlgorithmIdentifier.Sha256, new byte[32]).Encode(w);
+                    optionalFields(w);
+                }
+                return TimeStampRequest.Decode(w.ToArray());
             }
-            return TimeStampRequest.Decode(w.ToArray());
         }
     }
+
 }

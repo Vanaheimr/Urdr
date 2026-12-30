@@ -21,20 +21,23 @@ using NUnit.Framework;
 
 #endregion
 
-namespace org.GraphDefined.Vanaheimr.Urdr.Tests;
-
-[TestFixture]
-public sealed class TSAClientProgramTests
+namespace org.GraphDefined.Vanaheimr.Urdr.Tests
 {
-    /// <summary>
-    /// Without --url the client did nothing at all and reported success. Now it goes on to its
-    /// default URL, and so fails here already at the certificate, before anything is sent.
-    /// </summary>
-    [Test]
-    public async Task Main_WithoutURL_DoesNotSilentlySucceed()
-    {
-        var missing = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.pfx");
 
-        Assert.That(await Client.Program.Main(["--cert", missing]), Is.EqualTo(1));
+    [TestFixture]
+    public sealed class TSAClientProgramTests
+    {
+        /// <summary>
+        /// Without --url the client did nothing at all and reported success. Now it goes on to its
+        /// default URL, and so fails here already at the certificate, before anything is sent.
+        /// </summary>
+        [Test]
+        public async Task Main_WithoutURL_DoesNotSilentlySucceed()
+        {
+            var missing = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.pfx");
+
+            Assert.That(await Client.Program.Main(["--cert", missing]), Is.EqualTo(1));
+        }
     }
+
 }

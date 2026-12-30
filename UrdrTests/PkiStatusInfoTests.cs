@@ -21,34 +21,37 @@ using NUnit.Framework;
 
 using org.GraphDefined.Vanaheimr.Urdr.Asn1;
 
-namespace org.GraphDefined.Vanaheimr.Urdr.Tests;
+namespace org.GraphDefined.Vanaheimr.Urdr.Tests
+{
 
 #endregion
 
-[TestFixture]
-public sealed class PkiStatusInfoTests
-{
-
-    [Test]
-    public void EncodeDecode_RoundTrips_FailureInfoBits()
+    [TestFixture]
+    public sealed class PkiStatusInfoTests
     {
-        var status = new PKI_StatusInfo(
-            PKI_Status.Rejection,
-            "policy rejected",
-            PKI_FailureInfo.BadAlg | PKI_FailureInfo.UnacceptedPolicy | PKI_FailureInfo.SystemFailure);
 
-        var writer = new Asn1.Asn1Writer();
-        status.Encode(writer);
-        var reader = new Asn1.Asn1Reader(writer.ToArray());
-
-        var decoded = PKI_StatusInfo.Decode(ref reader);
-
-        Assert.Multiple(() =>
+        [Test]
+        public void EncodeDecode_RoundTrips_FailureInfoBits()
         {
-            Assert.That(decoded.Status, Is.EqualTo(PKI_Status.Rejection));
-            Assert.That(decoded.StatusText, Is.EqualTo("policy rejected"));
-            Assert.That(decoded.FailureInfo, Is.EqualTo(status.FailureInfo));
-        });
+            var status = new PKI_StatusInfo(
+                PKI_Status.Rejection,
+                "policy rejected",
+                PKI_FailureInfo.BadAlg | PKI_FailureInfo.UnacceptedPolicy | PKI_FailureInfo.SystemFailure);
+
+            var writer = new Asn1.Asn1Writer();
+            status.Encode(writer);
+            var reader = new Asn1.Asn1Reader(writer.ToArray());
+
+            var decoded = PKI_StatusInfo.Decode(ref reader);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(decoded.Status, Is.EqualTo(PKI_Status.Rejection));
+                Assert.That(decoded.StatusText, Is.EqualTo("policy rejected"));
+                Assert.That(decoded.FailureInfo, Is.EqualTo(status.FailureInfo));
+            });
+
+        }
 
     }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Copyright (c) 2015-2026 GraphDefined GmbH <achim.friedland@graphdefined.com>
+# Copyright (c) 2015-2027 GraphDefined GmbH <achim.friedland@graphdefined.com>
 # This file is part of Vanaheimr Urdr <https://github.com/Vanaheimr/Urdr>
 #
 # Licensed under the Affero GPL license, Version 3.0 (the "License");
